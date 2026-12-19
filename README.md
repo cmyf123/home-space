@@ -13,7 +13,7 @@
 - **搜索电影**。点击「电影」，在顶部输入片名或文件名。多个关键词用空格分开，顺序不限，英文不区分大小写。例如输入「落日 海边」可找到「海边的落日」。搜索只在家庭媒体库内进行，电影页不混入电视剧。新版上传的电影在重命名后仍可按原文件名查找。
 - **上传电视剧**。点击「上传」→「电视剧」，也可在「电视剧」页面直接点「上传」。填写剧名、季号和起始集号，选择同一季的一个或多个视频。系统按文件名中的数字排序，从起始集号连续编号。缺集时可逐个修改集号，确认对应关系后点「开始上传」。同一剧名、同一季不允许重复集号，已有文件不会被覆盖。
 - **选集与添加新集**。首页和「电视剧」页按剧名展示，进入后可切换季、点击播放或「添加剧集」。已上传的剧集按季号、集号顺序连续播放，最后一集结束后停止。可以用剧名、文件名、集名或 `S02E10` 查找剧集。在一部剧的详情页内，只搜索选中的一季。
-- **从旧版升级**。先备份数据，保留原数据目录或 Docker 卷。用新版代码重启服务，数据库会自动增加剧集字段。原有视频仍归类为电影，旧版没有保存的原文件名无法还原。
+- **从旧版升级**。先备份数据。Docker 旧版命名卷需[迁移到宿主机目录](#从旧版命名卷迁移)。用新版代码重启服务，数据库会自动增加剧集字段。原有视频仍归类为电影，旧版没有保存的原文件名无法还原。
 
 ## 管理后台
 
@@ -47,33 +47,80 @@ python -m backend.admin
 
 后台列出可见媒体，电视剧按单集管理。点击文件名可预览。磁盘进度条显示数据目录所在磁盘的总使用情况，家庭原件大小只统计上传的原始文件，不包括封面、数据库和示例。暂停上传只影响新请求，已开始的上传可继续。共享设置变更后其他设备刷新即可看到。
 
-升级时保留原数据目录或卷。未设置管理员密码前，重命名、删除与修改共享设置均不可用。管理员密码不能代替网站的访问密码，请只在可信内网使用，推荐通过 HTTPS 访问。
+升级时保留原数据目录或按下方说明迁移旧卷。未设置管理员密码前，重命名、删除与修改共享设置均不可用。管理员密码不能代替网站的访问密码，请只在可信内网使用，推荐通过 HTTPS 访问。
 
 ## 方式一 · 用 Docker Compose 部署到家里的电脑或 NAS
 
-主机需要安装 Docker 和 Compose v2。首次构建需联网下载镜像、FFmpeg 和 Python 依赖。
+**已有旧版数据请先看[从旧版命名卷迁移](#从旧版命名卷迁移)，不要直接启动新版。** 新版将宿主机的 `HOME_DATA` 目录绑定到容器内的 `/data`。默认使用 `compose.yaml` 同级的 `./data`。照片、视频、封面、`library.db` 和本地设置的管理员密码哈希都在这个目录内。切换目录不会自动复制数据。
 
-1. 解压项目，进入包含 `compose.yaml` 的目录。
-2. 首次部署时，将 [`.env_example`](.env_example) 复制为同目录下的 `.env`（已有配置请勿覆盖）。设置 `HOME_PASSWORD` 为家庭专用密码，`HOME_HOST` 为主机的局域网 IPv4 地址。省略家庭密码时，能连到网站的设备均可查看和下载文件，默认还可以上传。
-3. 执行以下命令。启动完成后，在同一局域网内访问主机的 3000 端口。例如主机地址为 `192.168.1.20` 时，访问 `http://192.168.1.20:3000`。如启用密码，用户名为 `home`。
+### 首次部署
 
-```sh
-docker compose up -d --build
-docker compose logs --tail 30
-```
+1. 在主机上安装 Docker 和 Compose v2。进入包含 `compose.yaml` 的目录，将 [`.env_example`](.env_example) 复制为同目录下的 `.env`（已有配置请勿覆盖）。首次构建需联网下载镜像和依赖。
+2. 编辑 `.env`。下例请把 `HOME_HOST` 替换为主机内网 IP，另行设置家庭密码 `HOME_PASSWORD`。不设置家庭密码时，任何能连接网站的设备均可查看和下载文件，默认还可以上传。
 
-可选的 `.env` 设置示例（请自行添加 `HOME_PASSWORD=…`，不要使用示例占位符）：
+   ```dotenv
+   HOME_HOST=192.168.1.20
+   HOME_PORT=3000
+   HOME_DATA=./data
+   HOME_MAX_MB=20480
+   ```
 
-```dotenv
-HOME_HOST=192.168.1.20
-HOME_PORT=3000
-HOME_MAX_MB=20480
-```
+   要存到其他硬盘，可改为 `HOME_DATA=/mnt/storage/home-space`，下方建目录的路径也要同步修改。建议选本机支持 SQLite 文件锁的专用目录，且放在源码目录之外或使用已被 Git 忽略的 `./data`。不要挂载整个硬盘、项目根目录或网站静态资源目录。目录不存在时 Compose 会拒绝启动，以免因路径错误创建空库。
+
+3. **仅对新的空目录**执行下列命令。容器以 `homeapp`（UID 10001）运行。一次性权限设置只改变空目录的所有者，不递归修改文件。已有可写数据目录请跳过建目录和改权限，仅执行构建。
+
+   ```sh
+   mkdir -m 750 ./data
+   docker compose build
+   docker compose run --rm --no-deps --user 0 home-space sh -ec '
+     test -z "$(ls -A /data)" || { echo "目录非空，已停止"; exit 1; }
+     chown homeapp /data
+   '
+   ```
+
+   模式 `750` 允许目录所属组读取和进入，请确保该组可信。Rootless Docker 会映射 UID，宿主机看到的所有者可能不是 10001。若 NAS 使用 ACL 或不支持 `chown`，请在存储管理界面给容器映射后的用户授予读写权限。可运行 `docker compose run --rm --no-deps home-space sh -ec 'test -r /data && test -w /data && test -x /data'` 检查，不要使用 `chmod 777`。
+
+4. 启动后在同一局域网访问网站，例如 `http://192.168.1.20:3000`。如启用家庭密码，用户名为 `home`。管理员密码见[管理后台](#管理后台)。
+
+   ```sh
+   docker compose up -d
+   docker compose logs --tail 30
+   ```
+
+### 从旧版命名卷迁移
+
+1. 在**原部署目录**停止服务并记录旧容器实际挂载的卷名。以下命令适用于 Linux / macOS 的 Shell。保留原卷，并提前备份到安全位置。不要执行 `docker compose down -v`。
+
+   ```sh
+   docker compose stop
+   OLD_VOLUME=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' "$(docker compose ps -aq home-space)")
+   docker volume inspect "$OLD_VOLUME"
+   ```
+
+   如果旧容器已经移除，用 `docker volume ls --filter label=com.docker.compose.volume=media` 找到原项目的卷，手动设置 `OLD_VOLUME` 为实际卷名。无法确认卷名时请停下核对。
+
+2. 更新项目文件，保留原 `.env`。按上方首次部署的第 2、3 步配置、创建**新的空目录**并构建镜像，先不要启动网站。
+3. 在同一终端执行以下命令。旧卷以只读方式挂载，目标非空或旧库缺失时停止复制。
+
+   ```sh
+   docker volume inspect "$OLD_VOLUME" >/dev/null &&
+   docker compose run --rm --no-deps -v "$OLD_VOLUME:/old:ro" home-space sh -ec '
+     test -f /old/library.db || { echo "未找到旧数据库"; exit 1; }
+     test -z "$(ls -A /data)" || { echo "目标目录非空"; exit 1; }
+     cp -R /old/. /data/
+     test -s /data/library.db
+   '
+   ```
+
+4. 复制成功后执行 `docker compose up -d`，检查照片、视频和后台登录。若复制失败，请保留旧卷和已复制的文件，排查权限与可用空间后换一个新的空目录重试。日后更换宿主机目录也需停服并复制完整目录。
+
+### 网络和日常维护
+
 
 - 可用 Windows 的 `ipconfig`、Linux 的 `hostname -I` 或路由器设备列表查看主机地址。建议在路由器中为主机保留固定地址。避免使用容器、虚拟网卡或回环地址。
 - 只允许受信任的家庭网段访问网站端口。默认监听所有 IPv4 网卡，**不要做公网端口映射**。HTTP Basic 只做身份验证，明文 HTTP 不提供传输加密。如有访客设备，请隔离访客网络，使用防火墙和带 HTTPS 的内网反向代理。反代需允许足够大的请求体、关闭上传缓冲并转发 Range。
 - 点击右上角猫咪头像，登录「管理后台」后可关闭「显示示例照片与短片」，即可只显示自己的媒体。此设置由全家共享。内置 9 张示例照片和 3 部无声相册短片，使用 AI 生成的素材，保存在 `backend/examples/`。
-- 使用 `docker compose stop` 停止，`docker compose start` 恢复。更新代码或更改配置后重新执行 `docker compose up -d --build`。不要使用 `down -v`，它会删除数据卷。
+- 使用 `docker compose stop` 停止，`docker compose start` 恢复。更新代码或更改配置后重新执行 `docker compose up -d --build`。删除或重建容器不会删除绑定目录，但手动删除宿主机文件会直接影响媒体库。
 
 ## 方式二 · 直接用 Python 运行
 
@@ -98,7 +145,7 @@ Windows PowerShell 可用 `py -3.12 -m venv .venv`，然后用 `.venv\Scripts\py
 | HOME_DATA | 项目下的 data 目录 | 原件、封面和 SQLite 数据库目录，建议用绝对路径 |
 | API_PORT | 8765 | 仅在本机监听的 API 端口 |
 
-Docker 模式下 `HOME_HOST` 和 `HOME_PORT` 控制宿主机的发布地址和端口，数据固定保存在容器的 `/data`。
+Docker 模式下 `HOME_HOST` 和 `HOME_PORT` 控制宿主机的发布地址和端口，`HOME_DATA` 指定宿主机路径，容器内统一使用 `/data`。
 
 ## 前后端分离
 
@@ -130,13 +177,8 @@ Docker 模式下 `HOME_HOST` 和 `HOME_PORT` 控制宿主机的发布地址和�
   ffmpeg -i input.mkv -map 0:v:0 -map '0:a:0?' -c:v libx264 -pix_fmt yuv420p -crf 21 -c:a aac -movflags +faststart output.mp4
   ```
 - 上传视频前确认磁盘空间足够。单文件默认上限 20 GiB，上传中断后需重新选择文件。请只上传可信且有权共享的内容。
-- Docker 使用名为 `media` 的持久卷。建议定期把整个数据目录备份到另一块磁盘。备份时先暂停写入。Docker 模式可在项目目录执行以下命令，备份目录名每次使用新的名称：
-  ```sh
-  docker compose stop
-  docker compose cp home-space:/data ./backup-01
-  docker compose start
-  ```
-  Python 模式停止服务后复制整个 `HOME_DATA` 目录。恢复时保证原件、封面和 `library.db` 来自同一次备份，并确保运行账户有读写权限。删除操作没有回收站。
+- 建议定期备份到另一块磁盘。Docker 部署先执行 `docker compose stop`，完整复制宿主机的 `HOME_DATA` 目录到新的备份目录，再执行 `docker compose start`。若宿主机账户无权读取，可在停止后使用 `docker compose cp home-space:/data/. ../home-space-backup-01` 导出到新的私有目录，备份请勿提交到 Git。
+- Python 模式停止服务后复制整个数据目录。恢复时保证原件、封面和 `library.db` 来自同一次备份，且运行账户有读写权限。不要让两个服务实例同时写同一个目录。删除操作没有回收站。
 
 ## 验证
 

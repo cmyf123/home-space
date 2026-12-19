@@ -9,7 +9,9 @@ services:
       HOME_ADMIN_PASSWORD: "${HOME_ADMIN_PASSWORD:-}"
       HOME_MAX_MB: "${HOME_MAX_MB:-20480}"
     volumes:
-      - media:/data
+      - type: bind
+        source: "${HOME_DATA:-./data}"
+        target: /data
+        bind:
+          create_host_path: false
     restart: unless-stopped
-volumes:
-  media:
