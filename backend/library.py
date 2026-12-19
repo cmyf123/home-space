@@ -33,6 +33,8 @@ class Library:
             CREATE TABLE IF NOT EXISTS settings (show_samples INTEGER NOT NULL);
         """)
         with self.db:
+            if "allow_uploads" not in {row["name"] for row in self.db.execute("PRAGMA table_info(settings)")}:
+                self.db.execute("ALTER TABLE settings ADD COLUMN allow_uploads INTEGER NOT NULL DEFAULT 1")
             # Existing photos and movies keep their IDs and have no episode metadata.
             columns = {row["name"] for row in self.db.execute("PRAGMA table_info(media)")}
             for name, kind in (("filename", "TEXT"), ("series", "TEXT"),
@@ -42,7 +44,7 @@ class Library:
             self.db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS episode_number
                                ON media(series, season, episode) WHERE series IS NOT NULL""")
             if not self.db.execute("SELECT 1 FROM settings").fetchone():
-                self.db.execute("INSERT INTO settings VALUES (1)")
+                self.db.execute("INSERT INTO settings(show_samples) VALUES (1)")
                 for key, title, day, liked in SAMPLES:
                     movie = (EXAMPLES / (key + ".mp4")).exists()
                     ext = ".mp4" if movie else ".jpg"
@@ -51,10 +53,15 @@ class Library:
                                        VALUES (?,?,?,?,?,?,?,1)""",
                                     (key, title, ext, day, size, 16 if movie else None, liked))
 
+    def settings(self):
+        show, uploads = self.db.execute("SELECT show_samples, allow_uploads FROM settings").fetchone()
+        return {"showSamples": bool(show), "allowUploads": bool(uploads)}
+
     def items(self):
-        show = self.db.execute("SELECT show_samples FROM settings").fetchone()[0]
-        rows = self.db.execute("SELECT * FROM media WHERE sample <= ? ORDER BY sample, created DESC", (show,))
-        return {"showSamples": bool(show), "items": [dict(row) for row in rows]}
+        options = self.settings()
+        rows = self.db.execute("SELECT * FROM media WHERE sample <= ? ORDER BY sample, created DESC",
+                               (options["showSamples"],))
+        return {**options, "items": [dict(row) for row in rows]}
 
     def has_episode(self, series, season, episode):
         return self.db.execute(

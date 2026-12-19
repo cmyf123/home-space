@@ -362,3 +362,6 @@ dialog h2 {font-size:21px;margin-bottom:22px}
   dialog[open],#menu:popover-open {animation:appear .16s ease-out}
   @keyframes appear {from {opacity:0;transform:translateY(4px)}}
 }
+.admin-link {width:100%;gap:10px;padding-top:16px;margin-top:20px;border-top:1px solid var(--line);font-size:15px}
+.admin-link .i-shield {color:var(--accent)}
+.admin-link .i-next {margin-left:auto;width:17px}

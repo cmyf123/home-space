@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#fcf9f3">
+  <title>管理后台 · 拾光小家</title>
+  <link rel="icon" href="/static/logo.svg">
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/admin.css">
+  <script type="module" src="/static/admin.js"></script>
+</head>
+<body>
+<header>
+  <div class="wrap admin-bar">
+    <a href="/" class="brand"><img src="/static/logo.svg" width="40" alt="">拾光小家</a>
+    <a href="/" class="back"><i data-icon="home"></i>返回首页</a>
+    <button id="logout" hidden><i data-icon="logout"></i>退出管理</button>
+  </div>
+</header>
+<main class="wrap">
+  <div id="loading" role="status">正在连接家庭空间…</div>
+  <section id="gate" class="panel" hidden>
+    <div class="gate-art"></div>
+    <div class="gate-body">
+      <h1><i data-icon="shield"></i>管理员登录</h1>
+      <form id="login" hidden>
+        <label for="password">管理员密码</label>
+        <input id="password" required type="password" maxlength="512" autocomplete="current-password" placeholder="请输入独立的管理员密码">
+        <button class="primary" type="submit">进入管理后台</button>
+        <p class="hint">登录有效期为 8 小时。使用共享设备后请退出管理。</p>
+      </form>
+      <div id="setup" hidden>
+        <p>首次使用，请在部署网站的主机上设置管理员密码。按部署方式任选一条命令，在项目目录执行。</p>
+        <strong>Docker Compose</strong>
+        <code>docker compose exec home-space python -m backend.admin</code>
+        <strong>Python（已激活虚拟环境）</strong>
+        <code>python -m backend.admin</code>
+        <button id="retry" class="primary">已设置，前往登录</button>
+      </div>
+      <p id="loginError" role="alert"></p>
+    </div>
+  </section>
+
+  <section id="dashboard" hidden>
+    <div class="heading"><h1>管理后台</h1><img alt="" width="27" src="/static/sprig.svg"></div>
+    <div class="overview">
+      <section class="panel space">
+        <h2><i data-icon="drive"></i>存储空间</h2>
+        <p id="diskText"></p>
+        <progress id="disk" aria-label="磁盘空间使用率"></progress>
+        <p class="hint" id="storage"></p>
+      </section>
+      <section class="panel prefs">
+        <h2><i data-icon="shield"></i>家庭共享</h2>
+        <label class="toggle">允许家庭成员上传<input type="checkbox" id="allowUploads" role="switch"></label>
+        <label class="toggle">显示示例照片与短片<input type="checkbox" id="showSamples" role="switch"></label>
+      </section>
+    </div>
+    <section class="panel files">
+      <div class="file-bar">
+        <h2>媒体管理 <span id="count"></span></h2>
+        <label class="filter-search"><i data-icon="search"></i><input id="query" type="search" aria-label="搜索媒体" placeholder="搜索文件名、剧名或集号"></label>
+        <select id="type" aria-label="文件类型">
+          <option value="all">全部类型</option><option value="photo">照片</option>
+          <option value="movie">电影</option><option value="tv">电视剧</option>
+        </select>
+        <select id="orderBy" aria-label="排序">
+          <option value="new">最新上传</option><option value="large">文件最大</option>
+          <option value="old">最早上传</option><option value="name">按名称</option>
+        </select>
+      </div>
+      <div class="file-row labels"><span>文件名称</span><span>类型</span><span>上传日期</span><span>大小</span><span>操作</span></div>
+      <div id="records"></div>
+      <p id="noFiles" hidden>暂时没有文件</p>
+      <div id="pages" hidden><button id="previous" aria-label="上一页"><i data-icon="prev"></i></button><span id="page"></span><button id="following" aria-label="下一页"><i data-icon="next"></i></button></div>
+    </section>
+  </section>
+</main>
+<dialog id="edit" aria-labelledby="actionTitle">
+  <h2 id="actionTitle"></h2>
+  <form id="change">
+    <input id="title" maxlength="150" required aria-label="新名称">
+    <p id="prompt"></p>
+    <p id="editError" role="alert"></p>
+    <div class="buttons"><button type="button" id="cancel">取消</button><button class="primary" id="apply" type="submit">保存</button></div>
+  </form>
+</dialog>
+<dialog id="preview" aria-label="预览媒体">
+  <button class="dismiss" id="close" aria-label="关闭"><i data-icon="close"></i></button>
+  <h2 id="previewTitle"></h2>
+  <div id="player"></div>
+</dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>

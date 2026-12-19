@@ -1,5 +1,6 @@
 """Optional end-to-end check using an isolated library and a local Chromium."""
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -80,7 +81,47 @@ def exercise_series(page, samples):
     page.click('nav [data-tab="home"]')
 
 
-def exercise(page):
+def login(page, password):
+    page.fill("#password", password)
+    page.click("#login button")
+    expect(page.locator("#dashboard")).to_be_visible()
+
+
+def exercise_admin(page, password):
+    page.click("#profile")
+    expect(page.locator("#samples")).to_be_hidden()
+    page.click("#adminLink")
+    expect(page.locator("#dashboard")).to_be_hidden()
+    page.fill("#password", "incorrect")
+    page.click("#login button")
+    expect(page.locator("#loginError")).to_have_text("管理员密码不正确")
+    login(page, password)
+    expect(page.locator("#count")).to_have_text("12")
+    page.select_option("#type", "movie")
+    expect(page.locator("#count")).to_have_text("3")
+    page.fill("#query", "海边")
+    expect(page.locator("#count")).to_have_text("1")
+    page.click(".media-name")
+    expect(page.locator("#player video")).to_be_visible()
+    page.click("#close")
+    page.uncheck("#allowUploads")
+    expect(page.locator("#allowUploads")).to_be_enabled()
+    page.click("#logout")
+    expect(page.locator("#login")).to_be_visible()
+    page.click(".back")
+    expect(page.locator("#upload")).to_be_hidden()
+    page.locator(".more").first.click()
+    expect(page.locator("#save")).to_be_visible()
+    expect(page.locator("#remove")).to_be_hidden()
+    page.keyboard.press("Escape")
+    page.goto(URL + "/admin")
+    login(page, password)
+    page.check("#allowUploads")
+    expect(page.locator("#allowUploads")).to_be_enabled()
+    page.click(".back")
+
+
+def exercise(page, password):
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.set_default_timeout(6000)
@@ -89,6 +130,8 @@ def exercise(page):
     expect(cards).to_have_count(12)
     expect(page.locator(".hero")).to_be_visible()
     expect(page.locator("#today")).not_to_be_empty()
+    exercise_admin(page, password)
+    expect(cards).to_have_count(12)
     page.click("#profile")
     page.click('#settings [data-tab="photo"]')
     expect(page.locator(".hero")).to_be_hidden()
@@ -163,6 +206,24 @@ def exercise(page):
     page.click('nav [data-tab="movie"]')
     page.fill("#search", "聚会")
     expect(cards).to_have_count(1)
+    page.goto(URL + "/admin")
+    expect(page.locator("#dashboard")).to_be_visible()
+    for width in (320, 390, 768, 1440):
+        page.set_viewport_size({"width": width, "height": 812})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+    page.select_option("#type", "tv")
+    expect(page.locator("#count")).to_have_text("3")
+    page.fill("#query", "S03E01")
+    page.click(".rename")
+    page.fill("#title", "新的开始")
+    page.click("#apply")
+    expect(page.locator(".media-name")).to_contain_text("新的开始")
+    page.click(".remove")
+    page.click("#cancel")
+    expect(page.locator("#count")).to_have_text("1")
+    page.click(".remove")
+    page.click("#apply")
+    expect(page.locator("#count")).to_have_text("0")
     assert not errors, errors
     print("Browser smoke test passed")
 
@@ -170,7 +231,7 @@ def exercise(page):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as data:
         env = dict(os.environ, HOME_DATA=data, HOME_PASSWORD="", HOME_HOST="127.0.0.1",
-                   HOME_PORT="13001", API_PORT="13002")
+                   HOME_PORT="13001", API_PORT="13002", HOME_ADMIN_PASSWORD=secrets.token_urlsafe(20))
         process = subprocess.Popen([sys.executable, "run.py"], cwd=ROOT, env=env)
         try:
             for _ in range(50):
@@ -185,7 +246,7 @@ if __name__ == "__main__":
                 raise RuntimeError("Server not ready")
             with sync_playwright() as p:
                 browser = p.chromium.launch(executable_path=shutil.which("chromium"))
-                exercise(browser.new_page(has_touch=True))
+                exercise(browser.new_page(has_touch=True), env["HOME_ADMIN_PASSWORD"])
                 browser.close()
         finally:
             process.terminate()

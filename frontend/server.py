@@ -14,7 +14,7 @@ PASSWORD = web.AppKey("password", str)
 FORWARD = {"content-length", "content-type", "range", "if-range", "if-modified-since",
            "if-none-match", "x-home-space"}
 RETURN = {"content-type", "content-length", "accept-ranges", "content-range", "etag",
-          "last-modified", "cache-control"}
+          "last-modified", "cache-control", "set-cookie"}
 
 
 @web.middleware
@@ -42,11 +42,16 @@ async def gateway(request):
     if request.headers.get("Content-Encoding"):
         raise web.HTTPUnsupportedMediaType()
     headers = {k: v for k, v in request.headers.items() if k.lower() in FORWARD}
+    # Forward only the admin session. Site Basic authentication stays here.
+    headers["X-Home-Client"] = request.remote or "local"
+    if request.secure:
+        headers["X-Home-Secure"] = "1"
+    cookies = {"home_admin": request.cookies["home_admin"]} if "home_admin" in request.cookies else {}
     url = URL(request.app[API] + request.raw_path, encoded=True)
     body = request.content if request.can_read_body else None
     try:
         async with request.app[SESSION].request(
-            request.method, url, headers=headers, data=body, allow_redirects=False,
+            request.method, url, headers=headers, cookies=cookies, data=body, allow_redirects=False,
         ) as upstream:
             response = web.StreamResponse(status=upstream.status, headers={
                 k: v for k, v in upstream.headers.items() if k.lower() in RETURN
@@ -61,6 +66,10 @@ async def gateway(request):
 
 async def index(request):
     return web.FileResponse(STATIC / "index.html")
+
+
+async def admin(request):
+    return web.FileResponse(STATIC / "admin.html", headers={"Cache-Control": "no-store"})
 
 
 async def session(app):
@@ -79,6 +88,8 @@ def create_app(api=None):
     app.on_response_prepare.append(security_headers)
     app.router.add_route("*", "/api/{path:.*}", gateway)
     app.router.add_get("/", index)
+    app.router.add_get("/admin", admin)
+    app.router.add_get("/admin/", admin)
     app.router.add_static("/static/", STATIC)
     return app
 

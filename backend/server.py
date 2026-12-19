@@ -2,19 +2,21 @@
 import asyncio
 import errno
 import os
+import shutil
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
 from aiohttp import web
 
+from .admin import DATA, AdminAccess
 from .library import Library
 from .media import MOVIES, PHOTOS, InvalidMedia, movie_cover, photo_cover
 
+ADMIN = web.AppKey("admin", AdminAccess)
 LIB = web.AppKey("library", Library)
 SLOTS = web.AppKey("slots", asyncio.Semaphore)
 MAX_SIZE = web.AppKey("max_size", int)
-DATA = Path(__file__).resolve().parents[1] / "data"
 routes = web.RouteTableDef()
 
 
@@ -57,23 +59,59 @@ async def fields(request):
 
 @routes.get("/api/media")
 async def index(request):
-    return web.json_response({**request.app[LIB].items(), "maxSize": request.app[MAX_SIZE]},
+    return web.json_response({**request.app[LIB].items(), "maxSize": request.app[MAX_SIZE],
+                              "admin": request.app[ADMIN].authorized(request)},
+                             headers={"Cache-Control": "no-store"})
+
+
+@routes.get("/api/admin/session")
+async def session(request):
+    return web.json_response({"admin": request.app[ADMIN].authorized(request),
+                              "configured": bool(request.app[ADMIN].credential())},
+                             headers={"Cache-Control": "no-store"})
+
+
+@routes.post("/api/admin/login")
+async def login(request):
+    return await request.app[ADMIN].login(request, (await fields(request)).get("password"))
+
+
+@routes.post("/api/admin/logout")
+async def logout(request):
+    return request.app[ADMIN].logout(request)
+
+
+@routes.get("/api/admin/overview")
+async def overview(request):
+    if not request.app[ADMIN].authorized(request):
+        return error("请先登录管理后台", 403)
+    lib = request.app[LIB]
+    disk = await asyncio.to_thread(shutil.disk_usage, lib.root)
+    return web.json_response({**lib.items(), "disk": disk._asdict(), "maxSize": request.app[MAX_SIZE],
+                              "expiresIn": request.app[ADMIN].remaining(request)},
                              headers={"Cache-Control": "no-store"})
 
 
 @routes.patch("/api/settings")
 async def settings(request):
-    show = (await fields(request)).get("showSamples")
-    if not isinstance(show, bool):
-        return error("请指定是否显示示例")
-    db = request.app[LIB].db
-    with db:
-        db.execute("UPDATE settings SET show_samples=?", (show,))
-    return web.json_response({"showSamples": show})
+    data = await fields(request)
+    if not request.app[ADMIN].authorized(request):
+        return error("仅管理员可修改共享设置", 403)
+    lib = request.app[LIB]
+    options = lib.settings()
+    if not data or data.keys() - options.keys() or not all(isinstance(v, bool) for v in data.values()):
+        return error("设置项或值无效")
+    options.update(data)
+    with lib.db:
+        lib.db.execute("UPDATE settings SET show_samples=?, allow_uploads=?",
+                       (options["showSamples"], options["allowUploads"]))
+    return web.json_response(options)
 
 
 @routes.post("/api/media")
 async def upload(request):
+    if not request.app[ADMIN].authorized(request) and not request.app[LIB].settings()["allowUploads"]:
+        return error("管理员已暂停家庭上传", 403)
     name = Path(request.query.get("name", "").replace("\\", "/"))
     ext = name.suffix.lower()
     title = clean_title(name.stem)
@@ -135,6 +173,10 @@ async def upload(request):
 @routes.patch("/api/media/{key}")
 async def edit(request):
     data = await fields(request)
+    if "title" in data and not request.app[ADMIN].authorized(request):
+        return error("仅管理员可重命名", 403)
+    if not data or data.keys() - {"title", "favorite"}:
+        return error("请指定名称或收藏状态")
     row = item(request)
     title = data.get("title", row["title"])
     liked = data.get("favorite", bool(row["favorite"]))
@@ -149,6 +191,8 @@ async def edit(request):
 
 @routes.delete("/api/media/{key}")
 async def delete(request):
+    if not request.app[ADMIN].authorized(request):
+        return error("仅管理员可删除文件", 403)
     request.app[LIB].remove(item(request))
     return web.Response(status=204)
 
@@ -169,6 +213,7 @@ async def serve(request):
 def create_app(root=None):
     app = web.Application(middlewares=[guard], client_max_size=16384)
     app[LIB] = Library(Path(root or os.getenv("HOME_DATA", DATA)))
+    app[ADMIN] = AdminAccess(app[LIB].db)
     app[SLOTS] = asyncio.Semaphore(2)
     app[MAX_SIZE] = int(os.getenv("HOME_MAX_MB", "20480")) * 1024 * 1024
     app.add_routes(routes)

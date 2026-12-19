@@ -6,6 +6,7 @@ services:
       - "${HOME_HOST:-0.0.0.0}:${HOME_PORT:-3000}:3000"
     environment:
       HOME_PASSWORD: "${HOME_PASSWORD:-}"
+      HOME_ADMIN_PASSWORD: "${HOME_ADMIN_PASSWORD:-}"
       HOME_MAX_MB: "${HOME_MAX_MB:-20480}"
     volumes:
       - media:/data

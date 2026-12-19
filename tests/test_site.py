@@ -1,15 +1,19 @@
 import io
 import os
+import secrets
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from base64 import b64encode
+from aiohttp import CookieJar
 from aiohttp.test_utils import TestClient, TestServer
 from PIL import Image
 
 from backend.library import EXAMPLES
+from backend.admin import set_password
+from backend.server import LIB
 from backend.server import create_app as api
 from frontend.server import create_app as website
 
@@ -21,16 +25,62 @@ class SiteTests(unittest.IsolatedAsyncioTestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
+        self.password = secrets.token_urlsafe(20)
         await self.start()
 
     async def start(self, password=""):
-        self.backend = TestServer(api(self.root))
+        with patch.dict(os.environ, HOME_ADMIN_PASSWORD=self.password):
+            self.backend = TestServer(api(self.root))
         await self.backend.start_server()
         self.addAsyncCleanup(self.backend.close)
         with patch.dict(os.environ, HOME_PASSWORD=password):
-            self.site = TestClient(TestServer(website(str(self.backend.make_url("")).rstrip("/"))))
+            self.site = TestClient(TestServer(website(str(self.backend.make_url("")).rstrip("/"))),
+                                   cookie_jar=CookieJar(unsafe=True))  # accept cookies for the test IP
         await self.site.start_server()
         self.addAsyncCleanup(self.site.close)
+
+    async def login(self):
+        response = await self.site.post("/api/admin/login", json={"password": self.password}, headers=WRITE)
+        self.assertEqual(response.status, 200)
+        self.assertIn("HttpOnly", response.headers["Set-Cookie"])
+        self.assertIn("SameSite=Strict", response.headers["Set-Cookie"])
+        self.assertEqual((await self.site.get("/api/admin/overview")).status, 200)
+
+    async def test_admin_permissions_and_logout(self):
+        self.assertEqual((await self.site.get("/admin")).status, 200)
+        self.assertEqual((await self.site.get("/api/admin/overview")).status, 403)
+        self.assertEqual((await self.site.post("/api/admin/login", json={"password": "wrong"},
+                                               headers=WRITE)).status, 401)
+        path = "/api/media/dog"
+        self.assertEqual((await self.site.patch(path, json={"title": "new"}, headers=WRITE)).status, 403)
+        self.assertEqual((await self.site.patch(path, json={"favorite": True}, headers=WRITE)).status, 200)
+        self.assertEqual((await self.site.delete(path, headers=WRITE)).status, 403)
+        self.assertEqual((await self.site.patch("/api/settings", json={"showSamples": False},
+                                                headers=WRITE)).status, 403)
+        await self.login()
+        self.assertTrue((await self.catalog())["admin"])
+        changes = {"allowUploads": False, "showSamples": False}
+        response = await self.site.patch("/api/settings", json=changes, headers=WRITE)
+        self.assertEqual(await response.json(), changes)
+        self.assertEqual((await self.upload("family.jpg", (EXAMPLES/"family.jpg").read_bytes())).status, 201)
+        self.assertEqual((await self.site.post("/api/admin/logout", headers=WRITE)).status, 200)
+        self.assertEqual((await self.site.get("/api/admin/overview")).status, 403)
+        self.assertEqual((await self.upload("dog.jpg", (EXAMPLES / "dog.jpg").read_bytes())).status, 403)
+        self.assertFalse((await self.catalog())["admin"])
+
+    async def test_local_setup_and_password_reset(self):
+        self.password = ""
+        await self.start()
+        state = await (await self.site.get("/api/admin/session")).json()
+        self.assertEqual(state, {"configured": False, "admin": False})
+        self.assertEqual((await self.site.post("/api/admin/login", json={"password": "admin"},
+                                               headers=WRITE)).status, 403)
+        self.password = secrets.token_urlsafe(20)
+        db = self.backend.app[LIB].db
+        set_password(db, self.password)
+        await self.login()
+        set_password(db, secrets.token_urlsafe(20))
+        self.assertEqual((await self.site.get("/api/admin/overview")).status, 403)
 
     async def upload(self, name, data):
         return await self.site.post("/api/media", params={"name": name}, headers=WRITE, data=data)
@@ -41,6 +91,7 @@ class SiteTests(unittest.IsolatedAsyncioTestCase):
         return await response.json()
 
     async def test_photo_shared_edits_restart_and_delete(self):
+        await self.login()
         data = (EXAMPLES / "dog.jpg").read_bytes()
         result = await self.upload("../全家 福.JPG", data)
         self.assertEqual(result.status, 201)
@@ -56,6 +107,7 @@ class SiteTests(unittest.IsolatedAsyncioTestCase):
         await self.site.close()
         await self.backend.close()
         await self.start()
+        await self.login()
         items = (await self.catalog())["items"]
         self.assertEqual(len(items), 1)
         self.assertTrue(items[0]["favorite"])
@@ -85,6 +137,7 @@ class SiteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r.status, 416)
 
     async def test_episode_metadata_and_conflicts(self):
+        await self.login()
         data = (EXAMPLES / "sea.mp4").read_bytes()
         params = {"name": "夏天.mp4", "series": "我们的假期", "season": 2, "episode": 10}
 
@@ -110,6 +163,7 @@ class SiteTests(unittest.IsolatedAsyncioTestCase):
         await self.site.close()
         await self.backend.close()
         await self.start()
+        await self.login()
         row = next(i for i in (await self.catalog())["items"] if i["id"] == episode["id"])
         self.assertEqual(row, {**episode, "title": "重逢", "filename": "夏天.mp4"})
         self.assertEqual(await (await self.site.get(path + "/file")).read(), data)

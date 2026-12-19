@@ -1,4 +1,7 @@
 const drawings = {
+  shield: '<path d="M12 2 3.5 5.5V11c0 5 3.5 8.3 8.5 11 5-2.7 8.5-6 8.5-11V5.5zM8 12l3 3 5-6"/>',
+  drive: '<path d="M2 14l3-10h14l3 10M2 14h20v6H2zM6 17h.1m3 0h.1"/>',
+  logout: '<path d="M10 4H4v16h6M9 12h12m-5-5 5 5-5 5"/>',
   tv: '<rect x="2" y="6" width="20" height="15" rx="3"/><path d="m8 2 4 4 4-4m-6 9 5 2.5-5 2.5z"/>',
   home: '<path d="m3 10 9-8 9 8v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>',
   photo: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/>',

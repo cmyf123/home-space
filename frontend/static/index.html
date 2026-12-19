@@ -74,9 +74,9 @@
 </main>
 
 <div id="menu" popover="auto">
-  <button id="rename"><i data-icon="edit"></i>重命名</button>
+  <button id="rename" hidden><i data-icon="edit"></i>重命名</button>
   <a id="save"><i data-icon="download"></i>下载原件</a>
-  <button class="danger" id="remove"><i data-icon="trash"></i>删除</button>
+  <button class="danger" id="remove" hidden><i data-icon="trash"></i>删除</button>
 </div>
 
 <dialog id="settings" aria-labelledby="settingsTitle">
@@ -89,8 +89,10 @@
     <button data-tab="movie"><i data-icon="movie"></i><span><b id="movies">–</b> 部电影</span></button>
     <button data-tab="tv"><i data-icon="tv"></i><span><b id="shows">–</b> 部电视剧</span></button>
   </div>
-  <label class="toggle">显示示例照片与短片<input type="checkbox" id="samples"></label>
-  <p class="hint">示例为 AI 生成的体验素材，可随时隐藏。家庭成员共享同一份媒体库、收藏和显示设置。</p>
+  <label class="toggle" id="sampleSetting" hidden>显示示例照片与短片<input type="checkbox" id="samples"></label>
+  <p class="hint">全家共享媒体库和收藏。管理员可隐藏 AI 生成的示例、管理文件和调整上传权限。</p>
+  <p class="hint" id="uploadNotice" hidden>管理员已暂停家庭上传。</p>
+  <a href="/admin" class="admin-link"><i data-icon="shield"></i><span id="adminLink">管理后台</span><i data-icon="next"></i></a>
 </dialog>
 
 <dialog id="viewer" aria-label="查看媒体">

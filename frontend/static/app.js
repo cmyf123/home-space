@@ -1,3 +1,4 @@
+import {date, bytes, api} from './common.js';
 import {showUploader} from './upload.js';
 import {icon} from './icons.js';
 import {isVideo, episodeOrder, episodeLabel, selectItems} from './library.js';
@@ -19,15 +20,6 @@ const endpoint = item => '/api/media/' + item.id;
 let selectedSeries = '', selectedSeason = 1;
 const searchTips = {home:'搜索照片、电影、剧集', movie:'搜索电影名或文件名', tv:'搜索剧名、集名或集号',
                     photo:'搜索照片', heart:'搜索收藏'};
-function date(item) {
-  const day = item.sample ? item.created : new Date(item.created).toLocaleDateString('sv-SE');
-  return day.replaceAll('-', '.');
-}
-function bytes(value) {
-  let unit = 0;
-  while (value >= 1024 && unit < 4) { value /= 1024; unit++; }
-  return Number(value.toFixed(1)) + ' ' + ['B','KB','MB','GB','TB'][unit];
-}
 function duration(seconds) {
   const t = Math.max(1, Math.round(seconds));
   const two = n => String(n).padStart(2, '0');
@@ -40,17 +32,6 @@ function toast(text) {
   $('toast').textContent = text;
   $('toast').hidden = false;
   toastTimer = setTimeout(() => $('toast').hidden = true, 2500);
-}
-async function api(path, method = 'GET', body) {
-  const result = await fetch(path, {
-    method, body: JSON.stringify(body),
-    headers: {'X-Home-Space':'1', 'Content-Type':'application/json'}
-  });
-  if (result.status === 204) return;
-  if (result.status === 404) throw new Error('文件已被移除，请刷新页面');
-  const data = await result.json().catch(() => null);
-  if (!result.ok || !data) throw new Error(data?.error || '媒体服务暂不可用');
-  return data;
 }
 async function refresh() {
   try {
@@ -112,7 +93,11 @@ function empty(text, label, action) {
 }
 function render() {
   if (!library) return;
-  const { items } = library;
+  const { items, admin, allowUploads } = library;
+  $('rename').hidden = $('remove').hidden = $('sampleSetting').hidden = !admin;
+  $('upload').hidden = $('addEpisodes').hidden = !(admin || allowUploads);
+  $('adminLink').textContent = admin ? '管理后台 · 已登录' : '管理后台';
+  $('uploadNotice').hidden = admin || allowUploads;
   $('photos').textContent = items.filter(item => !isVideo(item)).length;
   $('movies').textContent = items.filter(item => isVideo(item) && !item.series).length;
   $('shows').textContent = new Set(items.filter(item => item.series).map(item => item.series)).size;
@@ -150,6 +135,7 @@ function render() {
   $('empty').classList.toggle('no-results', !!query);
   if (!shown.length) {
     if (query) empty(tab === 'movie' ? '未找到匹配的电影' : '当前分类没有匹配的内容', '清除搜索', clearSearch);
+    else if (!admin && !allowUploads) empty('这里还没有内容，家庭上传已暂停', '刷新', refresh);
     else if (tab === 'tv') empty('还没有电视剧，上传后可按季选集播放', '上传电视剧', openUpload);
     else if (tab === 'heart') empty('点击爱心，收藏喜欢的照片和电影', '返回首页', () => changeTab('home'));
     else empty('这里还空着，放一张喜欢的照片吧', '上传照片或电影', openUpload);
@@ -335,6 +321,7 @@ $('samples').onchange = async () => {
 
 function openUpload() {
   if (!library) return refresh();
+  if (!library.admin && !library.allowUploads) return toast('家庭上传已暂停');
   showUploader({
     library, tv:tab === 'tv', series:selectedSeries, season:selectedSeason, bytes, toast,
     async complete(success, series, season) {
@@ -348,6 +335,7 @@ function openUpload() {
   });
 }
 $('upload').onclick = $('addEpisodes').onclick = openUpload;
+window.addEventListener('pageshow', event => { if (event.persisted) refresh(); });
 window.addEventListener('focus', () => {
   updateDate();
   if (!document.querySelector('dialog[open]') && !menu.matches(':popover-open')) refresh();
