@@ -1,0 +1,192 @@
+"""Optional end-to-end check using an isolated library and a local Chromium."""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from urllib.request import urlopen
+
+from playwright.sync_api import sync_playwright, expect
+
+ROOT = Path(__file__).resolve().parents[1]
+URL = "http://127.0.0.1:13001"
+
+
+def wait_for(page, condition):
+    for _ in range(60):
+        if page.evaluate(condition):
+            return
+        time.sleep(.1)
+    raise AssertionError(condition)
+
+
+def exercise_series(page, samples):
+    cards = page.locator(".card")
+    page.click('nav [data-tab="tv"]')
+    page.click("#upload")
+    expect(page.locator("#tvFields")).to_be_visible()
+    page.fill("#showName", "假日时光")
+    page.fill("#season", "2")
+    page.fill("#firstEpisode", "9")
+    files = [{"name": f"cake{n}.mp4", "mimeType": "video/mp4", "buffer": (samples / name).read_bytes()}
+             for n, name in ((10, "cake.mp4"), (9, "sea.mp4"))]
+    page.set_input_files("#files", files)
+    expect(page.locator(".filename").first).to_contain_text("cake9.mp4")
+    expect(page.locator(".job input").last).to_have_value("10")
+    page.click("#startUpload")
+    expect(page.get_by_text("上传成功")).to_have_count(2)
+    page.click("#done")
+    expect(page.locator("#seriesName")).to_have_text("假日时光")
+    expect(page.locator(".title")).to_have_text(["第 9 集 · cake9", "第 10 集 · cake10"])
+    page.locator(".open").first.click()
+    wait_for(page, "document.querySelector('video')?.currentTime > 0.1")
+    page.locator("video").evaluate("v => { v.currentTime = v.duration - 0.2 }")
+    expect(page.locator("#caption")).to_contain_text("第2季 第10集")
+    wait_for(page, "document.querySelector('video')?.currentTime > 0.1")
+    page.keyboard.press("Escape")
+    page.click("#addEpisodes")
+    expect(page.locator("#firstEpisode")).to_have_value("11")
+    page.fill("#season", "3")
+    page.set_input_files("#files", samples / "alps.mp4")
+    page.click("#startUpload")
+    expect(page.get_by_text("上传成功")).to_have_count(1)
+    page.click("#done")
+    expect(page.locator("#seasonPicker")).to_have_value("3")
+    page.select_option("#seasonPicker", "2")
+    expect(cards).to_have_count(2)
+    page.reload()
+    page.click('nav [data-tab="tv"]')
+    expect(cards).to_have_count(1)
+    expect(page.locator(".length")).to_contain_text("2 季 · 3 集")
+    page.fill("#search", "假日 S02E10")
+    expect(cards).to_have_count(1)
+    expect(page.locator(".date")).to_contain_text("第2季 第10集")
+    page.click('nav [data-tab="movie"]')
+    page.fill("#search", "CAKE")
+    expect(cards).to_have_count(1)
+    page.click(".more")
+    page.click("#rename")
+    page.fill("#newName", "生日聚会")
+    page.click("#confirm")
+    expect(page.locator(".title")).to_have_text("生日聚会")
+    page.fill("#search", "cake.mp4")
+    expect(page.locator(".title")).to_have_text("生日聚会")
+    page.fill("#search", "假日")
+    expect(cards).to_have_count(0)
+    page.fill("#search", "落日 海边")
+    expect(page.locator(".title")).to_have_text("海边的落日")
+    page.click('nav [data-tab="home"]')
+
+
+def exercise(page):
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    page.set_default_timeout(6000)
+    page.goto(URL)
+    cards = page.locator(".card")
+    expect(cards).to_have_count(12)
+    expect(page.locator(".hero")).to_be_visible()
+    expect(page.locator("#today")).not_to_be_empty()
+    page.click("#profile")
+    page.click('#settings [data-tab="photo"]')
+    expect(page.locator(".hero")).to_be_hidden()
+    expect(cards).to_have_count(9)
+    page.locator(".open").first.click()
+    expect(page.locator("#viewer.photo-view")).to_be_visible()
+    photo = page.locator("#screen img")
+    photo.dispatch_event("touchstart", {"touches": [{"identifier": 1, "clientX": 270, "clientY": 120}]})
+    photo.dispatch_event("touchend", {"changedTouches": [{"identifier": 1, "clientX": 70, "clientY": 120}]})
+    expect(page.locator("#position")).to_have_text("2 / 9")
+    page.keyboard.press("Escape")
+    page.click('nav [data-tab="home"]')
+    page.click("#profile")
+    page.uncheck("#samples")
+    expect(cards).to_have_count(0)
+    page.keyboard.press("Escape")
+
+    page.click("#upload")
+    samples = ROOT / "backend" / "examples"
+    page.set_input_files("#files", [samples / "lake.jpg", samples / "cake.mp4"])
+    expect(page.get_by_text("上传成功")).to_have_count(2)
+    page.click("#done")
+    expect(cards).to_have_count(2)
+    page.click('nav [data-tab="movie"]')
+    expect(cards).to_have_count(1)
+    page.click(".open")
+    wait_for(page, "document.querySelector('video')?.currentTime > 0.1")
+    page.locator("video").evaluate("v => { v.currentTime = 11 }")
+    wait_for(page, "document.querySelector('video')?.currentTime > 11.1")
+    page.keyboard.press("Escape")
+    expect(page.locator("video")).to_have_count(0)
+    page.click('nav [data-tab="photo"]')
+    page.click(".open")
+    wait_for(page, "document.querySelector('#screen img')?.naturalWidth > 0")
+    page.click("#like")
+    expect(page.locator("#like")).to_have_attribute("aria-pressed", "true")
+    page.keyboard.press("Escape")
+    page.click('nav [data-tab="heart"]')
+    expect(cards).to_have_count(1)
+    page.click(".more")
+    page.click("#rename")
+    page.fill("#newName", "周末小记")
+    page.click("#confirm")
+    expect(page.locator(".title")).to_have_text("周末小记")
+    page.reload()
+    page.click("#list")
+    page.fill("#search", "周末")
+    expect(cards).to_have_count(1)
+    expect(page.locator(".rows .title")).to_have_text("周末小记")
+    page.click(".more")
+    page.click("#remove")
+    page.click("#confirm")
+    expect(cards).to_have_count(0)
+    page.click('nav [data-tab="home"]')
+    expect(cards).to_have_count(1)
+    page.click("#profile")
+    page.check("#samples")
+    expect(cards).to_have_count(13)
+    page.keyboard.press("Escape")
+    page.click("#grid")
+    exercise_series(page, samples)
+    for width in (320, 390, 600, 768, 992, 1080, 1440):
+        page.set_viewport_size({"width": width, "height": 812})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+        if width == 390:
+            page.click("#search")
+            page.fill("#search", "落日")
+            expect(cards).to_have_count(1)
+            expect(page.locator(".hero")).to_be_hidden()
+            page.click('nav [data-tab="home"]')
+            expect(page.locator(".hero")).to_be_visible()
+    page.click('nav [data-tab="movie"]')
+    page.fill("#search", "聚会")
+    expect(cards).to_have_count(1)
+    assert not errors, errors
+    print("Browser smoke test passed")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as data:
+        env = dict(os.environ, HOME_DATA=data, HOME_PASSWORD="", HOME_HOST="127.0.0.1",
+                   HOME_PORT="13001", API_PORT="13002")
+        process = subprocess.Popen([sys.executable, "run.py"], cwd=ROOT, env=env)
+        try:
+            for _ in range(50):
+                if process.poll() is not None:
+                    raise RuntimeError("Server failed to start")
+                try:
+                    with urlopen(URL + "/api/media", timeout=1):
+                        break
+                except OSError:
+                    time.sleep(.1)
+            else:
+                raise RuntimeError("Server not ready")
+            with sync_playwright() as p:
+                browser = p.chromium.launch(executable_path=shutil.which("chromium"))
+                exercise(browser.new_page(has_touch=True))
+                browser.close()
+        finally:
+            process.terminate()
+            process.wait(timeout=10)

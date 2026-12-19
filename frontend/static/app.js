@@ -1,0 +1,355 @@
+import {showUploader} from './upload.js';
+import {icon} from './icons.js';
+import {isVideo, episodeOrder, episodeLabel, selectItems} from './library.js';
+
+const $ = id => document.getElementById(id);
+document.querySelectorAll('[data-icon]').forEach(el => el.outerHTML = icon(el.dataset.icon));
+function updateDate() {
+  const now = new Date();
+  $('today').textContent = now.toLocaleDateString('zh-CN', {month:'long', day:'numeric', weekday:'long'}).replace('星期', '  星期');
+  $('today').dateTime = now.toLocaleDateString('sv-SE');
+}
+updateDate();
+const category = {home: '最近添加', photo: '全部照片', movie: '全部电影', tv: '全部电视剧', heart: '我的收藏'};
+const pageSize = 40;
+let library, shown = [], tab = 'home', limit = pageSize;
+let active, viewing, slide, toastTimer;
+const fileURL = item => '/api/media/' + item.id + '/file';
+const endpoint = item => '/api/media/' + item.id;
+let selectedSeries = '', selectedSeason = 1;
+const searchTips = {home:'搜索照片、电影、剧集', movie:'搜索电影名或文件名', tv:'搜索剧名、集名或集号',
+                    photo:'搜索照片', heart:'搜索收藏'};
+function date(item) {
+  const day = item.sample ? item.created : new Date(item.created).toLocaleDateString('sv-SE');
+  return day.replaceAll('-', '.');
+}
+function bytes(value) {
+  let unit = 0;
+  while (value >= 1024 && unit < 4) { value /= 1024; unit++; }
+  return Number(value.toFixed(1)) + ' ' + ['B','KB','MB','GB','TB'][unit];
+}
+function duration(seconds) {
+  const t = Math.max(1, Math.round(seconds));
+  const two = n => String(n).padStart(2, '0');
+  return (t >= 3600 ? Math.floor(t / 3600) + ':' : '') + two(Math.floor(t / 60) % 60) + ':' + two(t % 60);
+}
+function toast(text) {
+  clearTimeout(toastTimer);
+  const target = document.querySelector('dialog[open]') || document.body;
+  target.append($('toast'));
+  $('toast').textContent = text;
+  $('toast').hidden = false;
+  toastTimer = setTimeout(() => $('toast').hidden = true, 2500);
+}
+async function api(path, method = 'GET', body) {
+  const result = await fetch(path, {
+    method, body: JSON.stringify(body),
+    headers: {'X-Home-Space':'1', 'Content-Type':'application/json'}
+  });
+  if (result.status === 204) return;
+  if (result.status === 404) throw new Error('文件已被移除，请刷新页面');
+  const data = await result.json().catch(() => null);
+  if (!result.ok || !data) throw new Error(data?.error || '媒体服务暂不可用');
+  return data;
+}
+async function refresh() {
+  try {
+    library = await api('/api/media');
+    render();
+  } catch (error) {
+    if (library) toast('同步失败，请稍后刷新');
+    else empty('无法连接到媒体服务', '重试', refresh);
+  }
+}
+
+function card(item) {
+  const node = document.createElement('article');
+  node.className = 'card';
+  node.innerHTML = `
+    <button class="open">
+      <span class="thumb">
+        <img loading="lazy" alt="" src="${endpoint(item)}/cover">
+        ${isVideo(item) ? '<span class="play">' + icon('play') + '</span><span class="length">' + duration(item.duration) + '</span>' : ''}
+      </span>
+      <span class="meta"><span class="title"></span><span class="date">${date(item)}</span>
+      <span class="size">${bytes(item.size)}</span></span>
+    </button>
+    <button class="like" aria-label="收藏" aria-pressed="${!!item.favorite}">${icon('heart')}</button>
+    <button class="more" aria-label="更多操作">${icon('more')}</button>`;
+  node.querySelector('.title').textContent = item.title;
+  if (item.seasons) {
+    node.classList.add('show-card');
+    node.querySelector('.like').remove();
+    node.querySelector('.more').remove();
+    node.querySelector('.thumb').insertAdjacentHTML('beforeend',
+      '<span class="length">' + icon('tv') + item.seasons.size + ' 季 · ' + item.count + ' 集</span>');
+    node.querySelector('.date').textContent = '更新于 ' + date(item);
+    node.querySelector('.open').onclick = () => changeTab('tv', item.title);
+    return node;
+  }
+  if (item.series) {
+    node.querySelector('.title').textContent = selectedSeries ? '第 ' + item.episode + ' 集 · ' + item.title : item.series;
+    node.querySelector('.date').textContent = selectedSeries ? date(item) : episodeLabel(item) + ' · ' + item.title;
+  }
+  node.querySelector('.open').onclick = () => {
+    viewing = item.series
+      ? library.items.filter(other => other.series === item.series).sort(episodeOrder)
+      : shown.filter(other => !other.seasons && !other.series);
+    openSlide(viewing.indexOf(item));
+    $('viewer').showModal();
+  };
+  node.querySelector('.like').onclick = () => favorite(item);
+  node.querySelector('.more').onclick = event => showMenu(item, event.currentTarget);
+  return node;
+}
+function empty(text, label, action) {
+  const box = $('empty');
+  box.hidden = false;
+  box.innerHTML = icon(tab === 'home' ? 'photo' : tab) + '<p></p><button></button>';
+  box.querySelector('p').textContent = text;
+  box.querySelector('button').textContent = label;
+  box.querySelector('button').onclick = action;
+}
+function render() {
+  if (!library) return;
+  const { items } = library;
+  $('photos').textContent = items.filter(item => !isVideo(item)).length;
+  $('movies').textContent = items.filter(item => isVideo(item) && !item.series).length;
+  $('shows').textContent = new Set(items.filter(item => item.series).map(item => item.series)).size;
+
+  if (selectedSeries) {
+    const seasons = [...new Set(items.filter(item => item.series === selectedSeries)
+      .map(item => item.season))].sort((a,b) => a-b);
+    if (!seasons.length) return changeTab('tv');
+    if (!seasons.includes(selectedSeason)) selectedSeason = seasons[0];
+    $('seasonPicker').replaceChildren(...seasons.map(n => new Option('第 ' + n + ' 季', n)));
+    $('seasonPicker').value = selectedSeason;
+    $('seriesName').textContent = selectedSeries;
+  }
+  $('sortControl').hidden = !!selectedSeries;
+  $('seriesBar').hidden = $('seasonPicker').hidden = !selectedSeries;
+  const query = $('search').value.trim();
+  const welcome = tab === 'home' && !query;
+  document.querySelector('.hero').hidden = $('sprig').hidden = !welcome;
+  shown = selectItems(items, tab, selectedSeries, selectedSeason, query, $('sort').value);
+  const count = shown.length;
+  $('heading').textContent = query ? (tab === 'movie' ? count + ' 部电影' : '搜索结果 · ' + count)
+    : selectedSeries ? '共 ' + count + ' 集' : category[tab];
+  $('total').hidden = !!(welcome || selectedSeries || query);
+  $('total').textContent = count;
+  if (query) {
+    const clear = document.createElement('button');
+    clear.innerHTML = icon('close');
+    clear.setAttribute('aria-label','清除搜索');
+    clear.onclick = clearSearch;
+    $('heading').append(clear);
+  }
+  $('load').hidden = shown.length <= limit;
+  $('gallery').replaceChildren(...shown.slice(0, limit).map(card));
+  $('empty').hidden = true;
+  $('empty').classList.toggle('no-results', !!query);
+  if (!shown.length) {
+    if (query) empty(tab === 'movie' ? '未找到匹配的电影' : '当前分类没有匹配的内容', '清除搜索', clearSearch);
+    else if (tab === 'tv') empty('还没有电视剧，上传后可按季选集播放', '上传电视剧', openUpload);
+    else if (tab === 'heart') empty('点击爱心，收藏喜欢的照片和电影', '返回首页', () => changeTab('home'));
+    else empty('这里还空着，放一张喜欢的照片吧', '上传照片或电影', openUpload);
+  }
+}
+function clearSearch() {
+  $('search').value = '';
+  limit = pageSize;
+  render();
+}
+$('seasonPicker').onchange = () => {
+  selectedSeason = Number($('seasonPicker').value);
+  clearSearch();
+};
+function changeTab(name, series = '', season = 1) {
+  tab = name;
+  selectedSeries = series;
+  selectedSeason = season;
+  const tip = series ? '搜索本季剧集' : searchTips[tab];
+  $('search').placeholder = tip;
+  $('search').setAttribute('aria-label', tip);
+  document.querySelector('.bar').classList.toggle('scoped', tab !== 'home');
+  limit = pageSize;
+  $('search').value = '';
+  document.querySelectorAll('nav button').forEach(el => {
+    if (el.dataset.tab === tab) el.setAttribute('aria-current','page');
+    else el.removeAttribute('aria-current');
+  });
+  render();
+  window.scrollTo(0, 0);
+}
+document.querySelectorAll('[data-tab]').forEach(el => el.onclick = () => {
+  if ($('settings').open) $('settings').close();
+  changeTab(el.dataset.tab);
+});
+$('search').oninput = () => { limit = pageSize; render(); };
+$('sort').onchange = event => {
+  $('order').textContent = event.target.selectedOptions[0].textContent;
+  render();
+};
+$('load').onclick = () => { limit += pageSize; render(); };
+for (const view of ['grid', 'list']) {
+  $(view).onclick = () => {
+    $('gallery').classList.toggle('rows', view === 'list');
+    $('grid').setAttribute('aria-pressed', view === 'grid');
+    $('list').setAttribute('aria-pressed', view === 'list');
+  };
+}
+
+// Media viewer
+async function favorite(item) {
+  try {
+    Object.assign(item, await api(endpoint(item),'PATCH',{favorite:!item.favorite}));
+    $('like').setAttribute('aria-pressed', !!viewing?.[slide]?.favorite);
+    render();
+  } catch (error) { toast(error.message); }
+}
+function download(link, item) {
+  link.href = fileURL(item);
+  link.download = item.title + item.ext;
+}
+function stopSlide() {
+  const player = $('screen').querySelector('video');
+  if (player) {
+    player.pause();
+    player.removeAttribute('src');
+    player.load();
+  }
+  $('screen').replaceChildren();
+  $('viewer').style.removeProperty('--backdrop');
+  $('viewer').classList.remove('photo-view');
+}
+function openSlide(index) {
+  stopSlide();
+  slide = (index + viewing.length) % viewing.length;
+  const item = viewing[slide];
+  const media = document.createElement(isVideo(item) ? 'video' : 'img');
+  if (isVideo(item)) {
+    media.controls = media.autoplay = media.playsInline = true;
+    media.poster = endpoint(item) + '/cover';
+    if (item.series) media.onended = () => {
+      if (media.isConnected && slide + 1 < viewing.length) openSlide(slide + 1);
+    };
+  } else {
+    media.alt = item.title;
+    $('viewer').style.setProperty('--backdrop', 'url(' + endpoint(item) + '/cover)');
+    $('viewer').classList.add('photo-view');
+    media.classList.toggle('sample', !!item.sample);
+  }
+  media.onerror = () => {
+    if (media.isConnected) $('screen').textContent = '浏览器无法打开此文件，请下载原件查看。';
+  };
+  media.src = fileURL(item);
+  $('screen').append(media);
+  $('prev').hidden = $('next').hidden = viewing.length < 2;
+  $('position').textContent = (slide + 1) + ' / ' + viewing.length;
+  $('caption').textContent = item.series
+    ? [item.series, episodeLabel(item), item.title].join(' · ') : item.title;
+  $('detail').textContent = [date(item), bytes(item.size), item.ext.slice(1).toUpperCase(),
+    item.sample ? '示例' : ''].filter(Boolean).join(' · ');
+  $('like').setAttribute('aria-pressed', !!item.favorite);
+  download($('download'), item);
+}
+$('viewer').onclose = () => { stopSlide(); viewing = null; };
+$('like').onclick = () => favorite(viewing[slide]);
+$('prev').onclick = () => openSlide(slide - 1);
+$('next').onclick = () => openSlide(slide + 1);
+let touchStart;
+$('screen').ontouchstart = event => {
+  touchStart = event.touches.length === 1 && event.target.tagName === 'IMG' ? event.touches[0] : null;
+};
+$('screen').ontouchend = event => {
+  if (!touchStart || viewing.length < 2 || window.visualViewport?.scale > 1) return;
+  const end = event.changedTouches[0];
+  const dx = end.clientX - touchStart.clientX;
+  const dy = end.clientY - touchStart.clientY;
+  touchStart = null;
+  if (Math.abs(dx) > Math.max(50, Math.abs(dy) * 2)) openSlide(slide + (dx < 0 ? 1 : -1));
+};
+$('viewer').onkeydown = event => {
+  if (event.target.tagName === 'VIDEO' || viewing.length < 2) return;
+  if (event.key === 'ArrowLeft') openSlide(slide - 1);
+  if (event.key === 'ArrowRight') openSlide(slide + 1);
+};
+
+// Item actions
+const menu = $('menu');
+function showMenu(item, button) {
+  active = item;
+  download($('save'), item);
+  const rect = button.getBoundingClientRect();
+  menu.showPopover();
+  menu.style.left = Math.max(8, rect.right - menu.offsetWidth) + 'px';
+  menu.style.top = (rect.bottom + menu.offsetHeight < innerHeight
+    ? rect.bottom : rect.top - menu.offsetHeight) + 'px';
+}
+window.addEventListener('scroll', () => menu.hidePopover(), {passive:true});
+$('save').onclick = () => menu.hidePopover();
+function manage(removing) {
+  menu.hidePopover();
+  $('manageTitle').textContent = removing ? '删除文件' : '重命名';
+  $('confirm').textContent = removing ? '确认删除' : '保存';
+  $('confirm').classList.toggle('red', removing);
+  $('newName').hidden = $('newName').disabled = removing;
+  $('warning').hidden = !removing;
+  $('warning').textContent = '确定删除「' + active.title + '」吗？所有家庭成员都将无法访问，删除后不可恢复。';
+  $('newName').value = active.title;
+  $('manage').showModal();
+  if (!removing) $('newName').select();
+}
+$('rename').onclick = () => manage(false);
+$('remove').onclick = () => manage(true);
+$('editForm').onsubmit = async event => {
+  event.preventDefault();
+  const removing = $('newName').disabled;
+  $('confirm').disabled = true;
+  try {
+    if (removing) await api(endpoint(active), 'DELETE');
+    else await api(endpoint(active), 'PATCH', {title:$('newName').value});
+    $('manage').close();
+    await refresh();
+    toast(removing ? '文件已删除' : '名称已保存');
+  } catch (error) { toast(error.message); }
+  finally { $('confirm').disabled = false; }
+};
+$('profile').onclick = () => {
+  if (!library) return refresh();
+  const uploads = library.items.filter(item => !item.sample);
+  $('usage').textContent = '已上传 ' + uploads.length + ' 个文件 · ' + bytes(uploads.reduce((sum,i) => sum+i.size, 0));
+  $('samples').checked = library.showSamples;
+  $('settings').showModal();
+};
+$('samples').onchange = async () => {
+  $('samples').disabled = true;
+  try {
+    await api('/api/settings','PATCH',{showSamples:$('samples').checked});
+    await refresh();
+  } catch (error) {
+    $('samples').checked = library.showSamples;
+    toast(error.message);
+  } finally { $('samples').disabled = false; }
+};
+
+function openUpload() {
+  if (!library) return refresh();
+  showUploader({
+    library, tv:tab === 'tv', series:selectedSeries, season:selectedSeason, bytes, toast,
+    async complete(success, series, season) {
+      await refresh();
+      if (!success) return library;
+      $('sort').value = 'new';
+      $('order').textContent = '最新上传';
+      changeTab(series ? 'tv' : 'home', series, season);
+      return library;
+    },
+  });
+}
+$('upload').onclick = $('addEpisodes').onclick = openUpload;
+window.addEventListener('focus', () => {
+  updateDate();
+  if (!document.querySelector('dialog[open]') && !menu.matches(':popover-open')) refresh();
+});
+refresh();

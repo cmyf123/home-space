@@ -1,0 +1,6 @@
+*
+!backend/
+!frontend/
+!requirements.txt
+!run.py
+**/__pycache__/

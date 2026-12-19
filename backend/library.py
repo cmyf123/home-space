@@ -1,0 +1,86 @@
+import sqlite3
+from pathlib import Path
+
+EXAMPLES = Path(__file__).resolve().parent / "examples"
+SAMPLES = [
+    ("family", "周末的郊游", "2026-05-24", True),
+    ("sea", "海边的落日", "2026-05-20", False),
+    ("dog", "小满的快乐时光", "2026-05-18", False),
+    ("cake", "生日快乐呀", "2026-05-12", True),
+    ("lake", "雪山下的湖泊", "2026-05-03", False),
+    ("spring", "春日樱花街", "2026-04-16", True),
+    ("kids", "泡泡里的童年", "2026-04-12", False),
+    ("camp", "湖畔露营夜", "2026-04-05", False),
+    ("cat", "午睡的小橘", "2026-03-28", False),
+    ("coffee", "两个人的早餐", "2026-03-15", False),
+    ("alps", "旅行记忆", "2026-02-22", False),
+    ("night", "新年的烟花", "2026-02-17", False),
+]
+
+
+class Library:
+    def __init__(self, root: Path):
+        self.root = root
+        root.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(root / "library.db")
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS media (
+                id TEXT PRIMARY KEY, title TEXT NOT NULL, ext TEXT NOT NULL,
+                created TEXT NOT NULL, size INTEGER NOT NULL, duration REAL,
+                favorite INTEGER DEFAULT 0, sample INTEGER DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS settings (show_samples INTEGER NOT NULL);
+        """)
+        with self.db:
+            # Existing photos and movies keep their IDs and have no episode metadata.
+            columns = {row["name"] for row in self.db.execute("PRAGMA table_info(media)")}
+            for name, kind in (("filename", "TEXT"), ("series", "TEXT"),
+                               ("season", "INTEGER"), ("episode", "INTEGER")):
+                if name not in columns:
+                    self.db.execute(f"ALTER TABLE media ADD COLUMN {name} {kind}")
+            self.db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS episode_number
+                               ON media(series, season, episode) WHERE series IS NOT NULL""")
+            if not self.db.execute("SELECT 1 FROM settings").fetchone():
+                self.db.execute("INSERT INTO settings VALUES (1)")
+                for key, title, day, liked in SAMPLES:
+                    movie = (EXAMPLES / (key + ".mp4")).exists()
+                    ext = ".mp4" if movie else ".jpg"
+                    size = (EXAMPLES / (key + ext)).stat().st_size
+                    self.db.execute("""INSERT INTO media(id,title,ext,created,size,duration,favorite,sample)
+                                       VALUES (?,?,?,?,?,?,?,1)""",
+                                    (key, title, ext, day, size, 16 if movie else None, liked))
+
+    def items(self):
+        show = self.db.execute("SELECT show_samples FROM settings").fetchone()[0]
+        rows = self.db.execute("SELECT * FROM media WHERE sample <= ? ORDER BY sample, created DESC", (show,))
+        return {"showSamples": bool(show), "items": [dict(row) for row in rows]}
+
+    def has_episode(self, series, season, episode):
+        return self.db.execute(
+            "SELECT 1 FROM media WHERE series=? AND season=? AND episode=?",
+            (series, season, episode),
+        ).fetchone() is not None
+
+    def insert(self, key, title, ext, created, size, duration, filename, series, season, episode):
+        with self.db:
+            self.db.execute("""
+                INSERT INTO media(id,title,ext,created,size,duration,filename,series,season,episode)
+                VALUES (?,?,?,?,?,?,?,?,?,?)
+            """, (key, title, ext, created, size, duration, filename, series, season, episode))
+
+    def get(self, key):
+        return self.db.execute("SELECT * FROM media WHERE id=?", (key,)).fetchone()
+
+    def paths(self, row):
+        key = row["id"]
+        if row["sample"]:
+            return EXAMPLES / (key + row["ext"]), EXAMPLES / (key + ".jpg")
+        return self.root / (key + row["ext"]), self.root / (key + ".cover.jpg")
+
+    def remove(self, row):
+        with self.db:
+            if not row["sample"]:
+                for path in self.paths(row):
+                    path.unlink(missing_ok=True)
+            self.db.execute("DELETE FROM media WHERE id=?", (row["id"],))

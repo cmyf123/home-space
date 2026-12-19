@@ -1,0 +1,184 @@
+"""Local HTTP media API. Run with python -m backend.server."""
+import asyncio
+import errno
+import os
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from aiohttp import web
+
+from .library import Library
+from .media import MOVIES, PHOTOS, InvalidMedia, movie_cover, photo_cover
+
+LIB = web.AppKey("library", Library)
+SLOTS = web.AppKey("slots", asyncio.Semaphore)
+MAX_SIZE = web.AppKey("max_size", int)
+DATA = Path(__file__).resolve().parents[1] / "data"
+routes = web.RouteTableDef()
+
+
+def error(message, status=400):
+    return web.json_response({"error": message}, status=status)
+
+
+@web.middleware
+async def guard(request, handler):
+    if request.method not in ("GET", "HEAD") and request.headers.get("X-Home-Space") != "1":
+        return error("请求来源无效", 403)
+    try:
+        return await handler(request)
+    except InvalidMedia as exc:
+        return error(str(exc), 415)
+    except OSError as exc:
+        if exc.errno == errno.ENOSPC:
+            return error("服务器存储空间不足", 507)
+        raise
+
+
+def item(request):
+    row = request.app[LIB].get(request.match_info["key"])
+    if row is None:
+        raise web.HTTPNotFound()
+    return row
+
+
+def clean_title(name):
+    return "".join(c for c in name if c.isprintable()).strip()[:150]
+
+
+async def fields(request):
+    try:
+        data = await request.json()
+    except (ValueError, web.HTTPBadRequest):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+@routes.get("/api/media")
+async def index(request):
+    return web.json_response({**request.app[LIB].items(), "maxSize": request.app[MAX_SIZE]},
+                             headers={"Cache-Control": "no-store"})
+
+
+@routes.patch("/api/settings")
+async def settings(request):
+    show = (await fields(request)).get("showSamples")
+    if not isinstance(show, bool):
+        return error("请指定是否显示示例")
+    db = request.app[LIB].db
+    with db:
+        db.execute("UPDATE settings SET show_samples=?", (show,))
+    return web.json_response({"showSamples": show})
+
+
+@routes.post("/api/media")
+async def upload(request):
+    name = Path(request.query.get("name", "").replace("\\", "/"))
+    ext = name.suffix.lower()
+    title = clean_title(name.stem)
+    if ext not in PHOTOS and ext not in MOVIES:
+        return error("请选择 JPG、PNG、WebP、GIF、MP4、MOV、M4V 或 WebM 文件", 415)
+    if not title or not request.content_length or request.headers.get("Content-Encoding"):
+        return error("文件名或文件大小无效")
+    if request.content_length > request.app[MAX_SIZE]:
+        return error("文件超过上传大小限制", 413)
+
+    lib = request.app[LIB]
+    series = season = episode = None
+    if any(field in request.query for field in ("series", "season", "episode")):
+        if ext not in MOVIES:
+            return error("电视剧只能上传视频文件", 415)
+        series = request.query.get("series", "").strip()
+        if not series or len(series) > 100 or not series.isprintable():
+            return error("请输入 1 至 100 个字符的剧名")
+        try:
+            season = int(request.query["season"])
+            episode = int(request.query["episode"])
+            if not (1 <= season <= 9999 and 1 <= episode <= 9999):
+                raise ValueError
+        except (KeyError, ValueError):
+            return error("季号和集号必须是 1 至 9999 的整数")
+        if lib.has_episode(series, season, episode):
+            return error("该季已有这一集，请检查集号", 409)
+
+    key = uuid.uuid4().hex
+    original, cover = lib.paths({"id": key, "sample": False, "ext": ext})
+    async with request.app[SLOTS]:
+        # A file becomes visible only after both the original and cover are ready.
+        committed = False
+        try:
+            with original.open("xb") as out:
+                async for chunk in request.content.iter_chunked(512 * 1024):
+                    await asyncio.to_thread(out.write, chunk)
+            size = original.stat().st_size
+            if size != request.content_length:
+                return error("上传中断，请重试")
+            duration = None
+            if ext in PHOTOS:
+                await asyncio.to_thread(photo_cover, original, cover, PHOTOS[ext])
+            else:
+                duration = await asyncio.to_thread(movie_cover, original, cover, ext)
+            # Another family member may have finished uploading this episode meanwhile.
+            if series and lib.has_episode(series, season, episode):
+                return error("该季已有这一集，请检查集号", 409)
+            lib.insert(key, title, ext, datetime.now(timezone.utc).isoformat(), size, duration,
+                       name.name, series, season, episode)
+            committed = True
+        finally:
+            if not committed:
+                original.unlink(missing_ok=True)
+                cover.unlink(missing_ok=True)
+    return web.json_response(dict(lib.get(key)), status=201)
+
+
+@routes.patch("/api/media/{key}")
+async def edit(request):
+    data = await fields(request)
+    row = item(request)
+    title = data.get("title", row["title"])
+    liked = data.get("favorite", bool(row["favorite"]))
+    if not isinstance(title, str) or not clean_title(title) or not isinstance(liked, bool):
+        return error("名称或收藏状态无效")
+    lib = request.app[LIB]
+    with lib.db:
+        lib.db.execute("UPDATE media SET title=?, favorite=? WHERE id=?",
+                       (clean_title(title), liked, row["id"]))
+    return web.json_response(dict(lib.get(row["id"])))
+
+
+@routes.delete("/api/media/{key}")
+async def delete(request):
+    request.app[LIB].remove(item(request))
+    return web.Response(status=204)
+
+
+@routes.get("/api/media/{key}/{resource:cover|file}")
+async def serve(request):
+    row = item(request)
+    original, cover = request.app[LIB].paths(row)
+    is_cover = request.match_info["resource"] == "cover"
+    response = web.FileResponse(cover if is_cover else original)
+    response.headers["Cache-Control"] = "private, max-age=3600" if is_cover else "private, no-cache"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    if row["duration"] and not is_cover:
+        response.content_type = "video/webm" if row["ext"] == ".webm" else "video/mp4"
+    return response
+
+
+def create_app(root=None):
+    app = web.Application(middlewares=[guard], client_max_size=16384)
+    app[LIB] = Library(Path(root or os.getenv("HOME_DATA", DATA)))
+    app[SLOTS] = asyncio.Semaphore(2)
+    app[MAX_SIZE] = int(os.getenv("HOME_MAX_MB", "20480")) * 1024 * 1024
+    app.add_routes(routes)
+
+    async def cleanup(app):
+        app[LIB].db.close()
+
+    app.on_cleanup.append(cleanup)
+    return app
+
+
+if __name__ == "__main__":
+    web.run_app(create_app(), host="127.0.0.1", port=int(os.getenv("API_PORT", "8765")))

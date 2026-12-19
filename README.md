@@ -1,0 +1,116 @@
+# 拾光小家
+
+一个可以在家庭局域网运行的共享相册和电影库。手机、平板和电脑用浏览器打开同一个地址，上传的文件、收藏、名称和删除操作在全家共享。支持多文件上传、拖放、按名称搜索、分类、网格和列表、排序、全屏看图、视频进度跳转与原件下载。所有资源均在本机提供，运行时无需外网或第三方账号。
+
+## 浏览家庭空间
+
+- 首页展示当天日期和最近添加的内容。切换到分类或搜索后，页面直接显示结果。点右上角猫咪头像可查看分类数量、跳转到分类或隐藏示例。
+- 照片可全屏查看，在手机上左右轻扫切换，电脑上可用方向键。选择上传文件前，可展开「支持的格式与大小」查看限制。
+- 首页插画随项目提供。品牌名和欢迎语使用 Ma Shan Zheng 字体的本地子集，许可见 [SIL OFL 1.1](frontend/static/MaShanZheng-OFL.txt)。其余文字使用系统字体。
+
+## 搜索电影与上传电视剧
+
+- **搜索电影**。点击「电影」，在顶部输入片名或文件名。多个关键词用空格分开，顺序不限，英文不区分大小写。例如输入「落日 海边」可找到「海边的落日」。搜索只在家庭媒体库内进行，电影页不混入电视剧。新版上传的电影在重命名后仍可按原文件名查找。
+- **上传电视剧**。点击「上传」→「电视剧」，也可在「电视剧」页面直接点「上传」。填写剧名、季号和起始集号，选择同一季的一个或多个视频。系统按文件名中的数字排序，从起始集号连续编号。缺集时可逐个修改集号，确认对应关系后点「开始上传」。同一剧名、同一季不允许重复集号，已有文件不会被覆盖。
+- **选集与添加新集**。首页和「电视剧」页按剧名展示，进入后可切换季、点击播放或「添加剧集」。已上传的剧集按季号、集号顺序连续播放，最后一集结束后停止。可以用剧名、文件名、集名或 `S02E10` 查找剧集。在一部剧的详情页内，只搜索选中的一季。
+- **从旧版升级**。先备份数据，保留原数据目录或 Docker 卷。用新版代码重启服务，数据库会自动增加剧集字段。原有视频仍归类为电影，旧版没有保存的原文件名无法还原。
+
+## 方式一 · 用 Docker Compose 部署到家里的电脑或 NAS
+
+主机需要安装 Docker 和 Compose v2。首次构建需联网下载镜像、FFmpeg 和 Python 依赖。
+
+1. 解压项目，进入包含 `compose.yaml` 的目录。
+2. 建议在该目录新建 `.env`，设置 `HOME_PASSWORD` 为家庭专用密码，`HOME_HOST` 为主机的局域网 IPv4 地址。示例中的地址要替换为自己的内网地址。省略密码时，能连到网站的设备均可查看、上传、下载、重命名和永久删除文件。
+3. 执行以下命令。启动完成后，在同一局域网内访问主机的 3000 端口。例如主机地址为 `192.168.1.20` 时，访问 `http://192.168.1.20:3000`。如启用密码，用户名为 `home`。
+
+```sh
+docker compose up -d --build
+docker compose logs --tail 30
+```
+
+可选的 `.env` 设置示例（请自行添加 `HOME_PASSWORD=…`，不要使用示例占位符）：
+
+```dotenv
+HOME_HOST=192.168.1.20
+HOME_PORT=3000
+HOME_MAX_MB=20480
+```
+
+- 可用 Windows 的 `ipconfig`、Linux 的 `hostname -I` 或路由器设备列表查看主机地址。建议在路由器中为主机保留固定地址。避免使用容器、虚拟网卡或回环地址。
+- 只允许受信任的家庭网段访问网站端口。默认监听所有 IPv4 网卡，**不要做公网端口映射**。HTTP Basic 只做身份验证，明文 HTTP 不提供传输加密。如有访客设备，请隔离访客网络，使用防火墙和带 HTTPS 的内网反向代理。反代需允许足够大的请求体、关闭上传缓冲并转发 Range。
+- 点击右上角猫咪头像，在「空间设置」中关闭「显示示例照片与短片」，即可只显示自己的媒体。此设置由全家共享。内置 9 张示例照片和 3 部无声相册短片，使用 AI 生成的素材，保存在 `backend/examples/`。
+- 使用 `docker compose stop` 停止，`docker compose start` 恢复。更新代码或更改配置后重新执行 `docker compose up -d --build`。不要使用 `down -v`，它会删除数据卷。
+
+## 方式二 · 直接用 Python 运行
+
+推荐 Python 3.12。安装 FFmpeg，并确保 `ffmpeg -version` 和 `ffprobe -version` 可用。Debian/Ubuntu 可使用 `sudo apt install ffmpeg python3-venv`。在项目根目录执行：
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python run.py
+```
+
+Windows PowerShell 可用 `py -3.12 -m venv .venv`，然后用 `.venv\Scripts\python.exe` 代替上述两条命令中的 `python`。直接运行时从系统环境变量读取配置，**不会加载 Compose 的 .env 文件**。可在启动前通过终端或服务管理器设定：
+
+| 环境变量 | 默认值 | 含义 |
+| --- | --- | --- |
+| HOME_HOST | 0.0.0.0 | 网站监听地址。建议指定家庭网卡地址 |
+| HOME_PORT | 3000 | 网站端口 |
+| HOME_PASSWORD | 空 | 可选共享密码，用户名固定为 home |
+| HOME_MAX_MB | 20480 | 单个文件上限，单位 MiB |
+| HOME_DATA | 项目下的 data 目录 | 原件、封面和 SQLite 数据库目录，建议用绝对路径 |
+| API_PORT | 8765 | 仅在本机监听的 API 端口 |
+
+Docker 模式下 `HOME_HOST` 和 `HOME_PORT` 控制宿主机的发布地址和端口，数据固定保存在容器的 `/data`。
+
+## 前后端分离
+
+- `python -m backend.server` 单独启动 Python 媒体 API，监听本机回环地址。SQLite 管理元数据，Pillow 校验图片并处理旋转方向，FFmpeg/ffprobe 检测视频、提取封面和时长。大文件分块写入，原件和封面就绪后才写入数据库。
+- `python -m frontend.server` 单独启动 Python 网站服务。浏览器加载 `frontend/static/` 中的 HTML、CSS 和原生 JavaScript，通过同源 `/api/` 流式转发访问后端。家庭网络只需开放网站端口。API 依赖网站层的访问认证，**请勿单独对外开放 API 端口**。
+- `python run.py` 一次启动两个独立进程。Docker 也使用这一入口。前后端均可独立开发，无需 Node 或前端打包。
+
+| 接口 | 功能 |
+| --- | --- |
+| GET /api/media | 媒体列表、示例设置和单文件大小上限 |
+| POST /api/media?name=文件名 | 请求体为文件原始字节，需提供 Content-Length，文件名 URL 编码。上传单集时同时传入查询参数 series（剧名）、season 和 episode（均为 1 至 9999 的整数），重复集号返回 409 |
+| GET /api/media/{id}/cover | JPEG 封面 |
+| GET /api/media/{id}/file | 原件，支持 HEAD 和单段 Range 请求 |
+| PATCH /api/media/{id} | JSON 指定 title 或 favorite |
+| DELETE /api/media/{id} | 永久删除媒体 |
+| PATCH /api/settings | JSON 指定 showSamples 布尔值 |
+
+写请求都需要 `X-Home-Space: 1` 请求头。此头用于防止跨站表单提交，不能代替密码。
+
+## 格式、存储与备份
+
+- 支持 JPEG、PNG、WebP、GIF，单张上限 6400 万像素。HEIC 请先导出为 JPEG。
+- 支持 MP4、MOV、M4V（H.264、AV1 或 VP9）和 WebM（VP8、VP9 或 AV1）。直接播放原件，不自动转码。浏览器能否解码画面与声音取决于设备，推荐 MP4 + H.264 + AAC。遇到 MKV、HEVC 或没有声音时，可在本机转换后上传：
+  ```sh
+  ffmpeg -i input.mkv -map 0:v:0 -map '0:a:0?' -c:v libx264 -pix_fmt yuv420p -crf 21 -c:a aac -movflags +faststart output.mp4
+  ```
+- 上传视频前确认磁盘空间足够。单文件默认上限 20 GiB，上传中断后需重新选择文件。请只上传可信且有权共享的内容。
+- Docker 使用名为 `media` 的持久卷。建议定期把整个数据目录备份到另一块磁盘。备份时先暂停写入。Docker 模式可在项目目录执行以下命令，备份目录名每次使用新的名称：
+  ```sh
+  docker compose stop
+  docker compose cp home-space:/data ./backup-01
+  docker compose start
+  ```
+  Python 模式停止服务后复制整个 `HOME_DATA` 目录。恢复时保证原件、封面和 `library.db` 来自同一次备份，并确保运行账户有读写权限。删除操作没有回收站。
+
+## 验证
+
+安装依赖后在项目根目录执行：
+
+```sh
+python -m unittest discover -v tests
+```
+
+可选浏览器验证需要 Playwright 和 Chromium，测试使用临时数据目录。请保持 13001、13002 端口空闲。
+
+```sh
+python -m pip install playwright
+python -m playwright install chromium
+python tests/browser_smoke.py
+```

@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fcf8f1">
+  <link rel="preload" href="/static/welcome.woff2" as="font" type="font/woff2" crossorigin>
+  <title>拾光小家 · 家庭共享空间</title>
+  <link rel="icon" href="/static/logo.svg">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" type="module"></script>
+</head>
+<body>
+<header>
+  <div class="wrap bar">
+    <a href="/" class="brand"><img src="/static/logo.svg" width="44" alt="">拾光小家</a>
+    <nav aria-label="媒体分类">
+      <button data-tab="home" aria-current="page">首页</button>
+      <button data-tab="photo">照片</button>
+      <button data-tab="movie">电影</button>
+      <button data-tab="tv">电视剧</button>
+      <button data-tab="heart">收藏</button>
+    </nav>
+    <div class="tools">
+      <label class="search"><i data-icon="search"></i>
+        <input id="search" type="search" aria-label="搜索照片、电影、剧集" placeholder="搜索照片、电影、剧集" autocomplete="off">
+      </label>
+      <button class="primary" id="upload"><i data-icon="upload"></i>上传</button>
+      <button id="profile" aria-label="空间设置" title="空间设置"><img src="/static/cat.svg" width="41" alt=""></button>
+    </div>
+  </div>
+</header>
+<main class="wrap">
+  <section class="hero" aria-label="家庭空间概览">
+    <div>
+      <div class="today"><img src="/static/sun.svg" alt="" width="29"><time id="today"></time></div>
+      <h1>欢迎回家<svg aria-hidden="true" viewBox="0 0 62 58" fill="none" stroke="currentColor" stroke-linecap="round">
+        <path stroke-width="4.2" d="M22 48C17 41-1 20 8 14c9-6 14 8 15 13C30 6 48 7 46 20 44 30 26 41 22 48Z"/>
+        <path stroke-width="3.4" d="m42 6 2-4m6 9 5-5m-2 13 6-1"/>
+      </svg></h1>
+      <p>家的故事，藏在每一个平凡的日子里。</p>
+    </div>
+  </section>
+  <section aria-labelledby="heading">
+    <div id="seriesBar" hidden>
+      <button data-tab="tv"><i data-icon="prev"></i>全部电视剧</button>
+      <h2 id="seriesName"></h2>
+      <button id="addEpisodes"><i data-icon="plus"></i>添加剧集</button>
+    </div>
+    <div class="sectionbar">
+      <div class="sectiontitle">
+        <h2 id="heading">最近添加</h2>
+        <img id="sprig" src="/static/sprig.svg" alt="" width="27">
+        <span id="total" hidden></span>
+      </div>
+      <div class="actions">
+        <select id="seasonPicker" aria-label="选择季数" hidden></select>
+        <label id="sortControl" class="sort"><span id="order">最新上传</span><i data-icon="down"></i>
+          <select id="sort" aria-label="排序方式">
+            <option value="new">最新上传</option><option value="old">最早上传</option>
+            <option value="name">按名称</option><option value="large">文件最大</option>
+          </select>
+        </label>
+        <div class="layout">
+          <button id="grid" aria-label="网格视图" title="网格视图" aria-pressed="true"><i data-icon="grid"></i></button>
+          <button id="list" aria-label="列表视图" title="列表视图" aria-pressed="false"><i data-icon="list"></i></button>
+        </div>
+      </div>
+    </div>
+    <div id="gallery" aria-live="polite"></div>
+    <div id="empty" hidden></div>
+    <button id="load" hidden>加载更多<i data-icon="down"></i></button>
+  </section>
+</main>
+
+<div id="menu" popover="auto">
+  <button id="rename"><i data-icon="edit"></i>重命名</button>
+  <a id="save"><i data-icon="download"></i>下载原件</a>
+  <button class="danger" id="remove"><i data-icon="trash"></i>删除</button>
+</div>
+
+<dialog id="settings" aria-labelledby="settingsTitle">
+  <button class="dismiss" aria-label="关闭"><i data-icon="close"></i></button>
+  <h2 id="settingsTitle">空间设置</h2>
+  <div class="profile-info"><img src="/static/cat.svg" width="56" alt=""><div><strong>拾光小家</strong>
+    <p id="usage"></p></div></div>
+  <div class="stats">
+    <button data-tab="photo"><i data-icon="photo"></i><span><b id="photos">–</b> 张照片</span></button>
+    <button data-tab="movie"><i data-icon="movie"></i><span><b id="movies">–</b> 部电影</span></button>
+    <button data-tab="tv"><i data-icon="tv"></i><span><b id="shows">–</b> 部电视剧</span></button>
+  </div>
+  <label class="toggle">显示示例照片与短片<input type="checkbox" id="samples"></label>
+  <p class="hint">示例为 AI 生成的体验素材，可随时隐藏。家庭成员共享同一份媒体库、收藏和显示设置。</p>
+</dialog>
+
+<dialog id="viewer" aria-label="查看媒体">
+  <div class="viewer-tools">
+    <button class="dismiss" aria-label="关闭"><i data-icon="close"></i></button>
+    <span id="position"></span>
+    <button id="like" aria-label="收藏"><i data-icon="heart"></i></button>
+    <a id="download" aria-label="下载原件" title="下载原件"><i data-icon="download"></i></a>
+  </div>
+  <div class="stage">
+    <button id="prev" aria-label="上一项"><i data-icon="prev"></i></button>
+    <div id="screen"></div>
+    <button id="next" aria-label="下一项"><i data-icon="next"></i></button>
+  </div>
+  <div class="caption"><strong id="caption"></strong><p id="detail"></p></div>
+</dialog>
+
+<dialog id="manage" aria-labelledby="manageTitle">
+  <button class="dismiss" aria-label="关闭"><i data-icon="close"></i></button>
+  <form id="editForm">
+    <h2 id="manageTitle"></h2>
+    <input id="newName" aria-label="新名称" required maxlength="150">
+    <p id="warning"></p>
+    <div class="buttons"><button class="dismiss" type="button">取消</button><button class="primary" id="confirm"></button></div>
+  </form>
+</dialog>
+
+<dialog id="uploader" aria-labelledby="uploadTitle">
+  <button class="dismiss" aria-label="关闭"><i data-icon="close"></i></button>
+  <h2 id="uploadTitle">上传到家庭空间</h2>
+  <div class="upload-modes">
+    <button id="normalMode" aria-pressed="true"><i data-icon="photo"></i>照片和电影</button>
+    <button id="tvMode" aria-pressed="false"><i data-icon="tv"></i>电视剧</button>
+  </div>
+  <div id="tvFields" hidden>
+    <label>剧名<input id="showName" list="knownShows" maxlength="100" placeholder="输入或选择剧名" required></label>
+    <datalist id="knownShows"></datalist>
+    <label>第几季<input type="number" id="season" min="1" max="9999" value="1" required></label>
+    <label>起始集号<input type="number" id="firstEpisode" min="1" max="9999" value="1" required></label>
+  </div>
+  <input type="file" id="files" hidden multiple accept=".jpg,.jpeg,.png,.gif,.webp,.mp4,.webm,.m4v,.mov">
+  <button id="drop">
+    <i data-icon="upload"></i><strong>选择文件</strong>
+    <span id="dropHint">或将文件拖到这里，选择后自动上传</span>
+  </button>
+  <details id="formats">
+    <summary>支持的格式与大小</summary>
+    <p class="hint" id="limit"></p>
+  </details>
+  <div id="queue" aria-live="polite"></div>
+  <div class="buttons" id="uploadActions" hidden>
+    <button class="primary" id="startUpload" hidden>开始上传</button>
+    <button id="cancelUpload">取消上传</button><button class="primary dismiss" id="done">完成</button>
+  </div>
+</dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>
