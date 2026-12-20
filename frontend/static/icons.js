@@ -5,6 +5,7 @@ const drawings = {
   tv: '<rect x="2" y="6" width="20" height="15" rx="3"/><path d="m8 2 4 4 4-4m-6 9 5 2.5-5 2.5z"/>',
   home: '<path d="m3 10 9-8 9 8v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>',
   photo: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/>',
+  album: '<rect x="3" y="6" width="18" height="15" rx="3"/><path d="M6 3h12M3 18l5-5 4 4 3-3 6 5"/><circle cx="15.5" cy="10.5" r="1"/>',
   movie: '<rect x="2" y="6" width="14" height="13" rx="2.5"/><path d="m16 10 5-3a.65.65 0 0 1 1 .6v9.8a.65.65 0 0 1-1 .6l-5-3Z"/>',
   heart: '<path d="M20.5 5.7a5.5 5.5 0 0 0-8.5.8 5.5 5.5 0 0 0-8.5-.8C-.7 10 4 16 12 21 20 16 24.7 10 20.5 5.7Z"/>',
   search: '<circle cx="10.7" cy="10.7" r="7.3"/><path d="m16 16 5 5"/>',

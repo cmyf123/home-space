@@ -25,6 +25,10 @@ class Library:
         self.db = sqlite3.connect(root / "library.db")
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE IF NOT EXISTS albums (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE
+            );
             CREATE TABLE IF NOT EXISTS media (
                 id TEXT PRIMARY KEY, title TEXT NOT NULL, ext TEXT NOT NULL,
                 created TEXT NOT NULL, size INTEGER NOT NULL, duration REAL,
@@ -35,10 +39,11 @@ class Library:
         with self.db:
             if "allow_uploads" not in {row["name"] for row in self.db.execute("PRAGMA table_info(settings)")}:
                 self.db.execute("ALTER TABLE settings ADD COLUMN allow_uploads INTEGER NOT NULL DEFAULT 1")
-            # Existing photos and movies keep their IDs and have no episode metadata.
+            # Keep existing files and IDs. Older photos start out without an album.
             columns = {row["name"] for row in self.db.execute("PRAGMA table_info(media)")}
             for name, kind in (("filename", "TEXT"), ("series", "TEXT"),
-                               ("season", "INTEGER"), ("episode", "INTEGER")):
+                               ("season", "INTEGER"), ("episode", "INTEGER"),
+                               ("album_id", "TEXT REFERENCES albums(id) ON DELETE SET NULL")):
                 if name not in columns:
                     self.db.execute(f"ALTER TABLE media ADD COLUMN {name} {kind}")
             self.db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS episode_number
@@ -61,7 +66,11 @@ class Library:
         options = self.settings()
         rows = self.db.execute("SELECT * FROM media WHERE sample <= ? ORDER BY sample, created DESC",
                                (options["showSamples"],))
-        return {**options, "items": [dict(row) for row in rows]}
+        albums = self.db.execute("SELECT id, name FROM albums ORDER BY rowid DESC")
+        return {**options, "items": [dict(row) for row in rows], "albums": [dict(row) for row in albums]}
+
+    def has_album(self, album_id):
+        return self.db.execute("SELECT 1 FROM albums WHERE id=?", (album_id,)).fetchone() is not None
 
     def has_episode(self, series, season, episode):
         return self.db.execute(
@@ -69,12 +78,12 @@ class Library:
             (series, season, episode),
         ).fetchone() is not None
 
-    def insert(self, key, title, ext, created, size, duration, filename, series, season, episode):
+    def insert(self, key, title, ext, created, size, duration, filename, series, season, episode, album_id=None):
         with self.db:
             self.db.execute("""
-                INSERT INTO media(id,title,ext,created,size,duration,filename,series,season,episode)
-                VALUES (?,?,?,?,?,?,?,?,?,?)
-            """, (key, title, ext, created, size, duration, filename, series, season, episode))
+                INSERT INTO media(id,title,ext,created,size,duration,filename,series,season,episode,album_id)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?)
+            """, (key, title, ext, created, size, duration, filename, series, season, episode, album_id))
 
     def get(self, key):
         return self.db.execute("SELECT * FROM media WHERE id=?", (key,)).fetchone()

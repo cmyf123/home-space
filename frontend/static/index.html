@@ -42,6 +42,13 @@
     </div>
   </section>
   <section aria-labelledby="heading">
+    <div id="albumBar" hidden>
+      <div class="album-top">
+        <h2>家庭相册<img src="/static/sprig.svg" alt="" width="27"></h2>
+        <button id="newAlbum" class="add-album"><i data-icon="plus"></i>新建相册</button>
+      </div>
+      <div id="albumList" role="group" aria-label="按相册查看照片"></div>
+    </div>
     <div id="seriesBar" hidden>
       <button data-tab="tv"><i data-icon="prev"></i>全部电视剧</button>
       <h2 id="seriesName"></h2>
@@ -52,6 +59,7 @@
         <h2 id="heading">最近添加</h2>
         <img id="sprig" src="/static/sprig.svg" alt="" width="27">
         <span id="total" hidden></span>
+        <button id="editAlbum" aria-label="管理相册" title="管理相册" hidden><i data-icon="edit"></i></button>
       </div>
       <div class="actions">
         <select id="seasonPicker" aria-label="选择季数" hidden></select>
@@ -74,6 +82,7 @@
 </main>
 
 <div id="menu" popover="auto">
+  <button id="movePhoto" hidden><i data-icon="album"></i>更改相册</button>
   <button id="rename" hidden><i data-icon="edit"></i>重命名</button>
   <a id="save"><i data-icon="download"></i>下载原件</a>
   <button class="danger" id="remove" hidden><i data-icon="trash"></i>删除</button>
@@ -115,6 +124,7 @@
   <form id="editForm">
     <h2 id="manageTitle"></h2>
     <input id="newName" aria-label="新名称" required maxlength="150">
+    <select id="moveTo" aria-label="目标相册" hidden></select>
     <p id="warning"></p>
     <div class="buttons"><button class="dismiss" type="button">取消</button><button class="primary" id="confirm"></button></div>
   </form>
@@ -126,6 +136,13 @@
   <div class="upload-modes">
     <button id="normalMode" aria-pressed="true"><i data-icon="photo"></i>照片和电影</button>
     <button id="tvMode" aria-pressed="false"><i data-icon="tv"></i>电视剧</button>
+  </div>
+  <div id="albumFields">
+    <div class="album-top">
+      <label for="uploadAlbum">照片相册</label>
+      <button class="add-album" id="createUploadAlbum"><i data-icon="plus"></i>新建相册</button>
+    </div>
+    <select id="uploadAlbum"></select>
   </div>
   <div id="tvFields" hidden>
     <label>剧名<input id="showName" list="knownShows" maxlength="100" placeholder="输入或选择剧名" required></label>
@@ -147,6 +164,20 @@
     <button class="primary" id="startUpload" hidden>开始上传</button>
     <button id="cancelUpload">取消上传</button><button class="primary dismiss" id="done">完成</button>
   </div>
+</dialog>
+<dialog id="albumDialog" aria-labelledby="albumTitle">
+  <button class="dismiss" aria-label="关闭"><i data-icon="close"></i></button>
+  <form id="albumForm">
+    <h2 id="albumTitle">新建相册</h2>
+    <input id="albumName" aria-label="相册名称" placeholder="相册名称，如「夏天的旅行」" required maxlength="60" autocomplete="off">
+    <p id="albumHint" class="hint"></p>
+    <p id="albumError" class="danger" role="alert"></p>
+    <div class="buttons">
+      <button id="deleteAlbum" class="danger" type="button" hidden>删除相册</button>
+      <button class="dismiss" type="button">取消</button>
+      <button class="primary" id="saveAlbum">创建</button>
+    </div>
+  </form>
 </dialog>
 <div id="toast" role="status" hidden></div>
 </body>

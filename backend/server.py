@@ -3,6 +3,7 @@ import asyncio
 import errno
 import os
 import shutil
+import sqlite3
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -108,9 +109,53 @@ async def settings(request):
     return web.json_response(options)
 
 
+def can_upload(request):
+    return request.app[ADMIN].authorized(request) or request.app[LIB].settings()["allowUploads"]
+
+
+@routes.post("/api/albums")
+@routes.patch("/api/albums/{key}")
+async def save_album(request):
+    key = request.match_info.get("key")
+    if key and not request.app[ADMIN].authorized(request):
+        return error("仅管理员可重命名相册", 403)
+    if not key and not can_upload(request):
+        return error("管理员已暂停家庭上传", 403)
+    name = (await fields(request)).get("name")
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60 or not name.isprintable():
+        return error("请输入 1 至 60 个字符的相册名称")
+    name = name.strip()
+    if name in ("全部照片", "未分类"):
+        return error("请换一个相册名称")
+    db = request.app[LIB].db
+    album_id = key or uuid.uuid4().hex
+    try:
+        with db:
+            if key:
+                if not db.execute("UPDATE albums SET name=? WHERE id=?", (name, key)).rowcount:
+                    return error("相册已被移除，请刷新页面", 404)
+            else:
+                db.execute("INSERT INTO albums(id,name) VALUES (?,?)", (album_id, name))
+    except sqlite3.IntegrityError:
+        return error("已有同名相册，请换一个名称", 409)
+    return web.json_response({"id": album_id, "name": name}, status=200 if key else 201)
+
+
+@routes.delete("/api/albums/{key}")
+async def remove_album(request):
+    if not request.app[ADMIN].authorized(request):
+        return error("仅管理员可删除相册", 403)
+    db = request.app[LIB].db
+    with db:
+        # The foreign key clears album_id. Files and photos stay in the library.
+        if not db.execute("DELETE FROM albums WHERE id=?", (request.match_info["key"],)).rowcount:
+            return error("相册已被移除，请刷新页面", 404)
+    return web.Response(status=204)
+
+
 @routes.post("/api/media")
 async def upload(request):
-    if not request.app[ADMIN].authorized(request) and not request.app[LIB].settings()["allowUploads"]:
+    if not can_upload(request):
         return error("管理员已暂停家庭上传", 403)
     name = Path(request.query.get("name", "").replace("\\", "/"))
     ext = name.suffix.lower()
@@ -123,6 +168,12 @@ async def upload(request):
         return error("文件超过上传大小限制", 413)
 
     lib = request.app[LIB]
+    album_id = request.query.get("album_id")
+    if album_id is not None:
+        if ext not in PHOTOS:
+            return error("只有照片可以加入相册", 415)
+        if not lib.has_album(album_id):
+            return error("相册不存在，请重新选择")
     series = season = episode = None
     if any(field in request.query for field in ("series", "season", "episode")):
         if ext not in MOVIES:
@@ -157,11 +208,13 @@ async def upload(request):
                 await asyncio.to_thread(photo_cover, original, cover, PHOTOS[ext])
             else:
                 duration = await asyncio.to_thread(movie_cover, original, cover, ext)
-            # Another family member may have finished uploading this episode meanwhile.
+            # The library may have changed while we received the file and generated its cover.
+            if album_id and not lib.has_album(album_id):
+                return error("相册已被移除，请重新选择", 409)
             if series and lib.has_episode(series, season, episode):
                 return error("该季已有这一集，请检查集号", 409)
             lib.insert(key, title, ext, datetime.now(timezone.utc).isoformat(), size, duration,
-                       name.name, series, season, episode)
+                       name.name, series, season, episode, album_id)
             committed = True
         finally:
             if not committed:
@@ -175,17 +228,25 @@ async def edit(request):
     data = await fields(request)
     if "title" in data and not request.app[ADMIN].authorized(request):
         return error("仅管理员可重命名", 403)
-    if not data or data.keys() - {"title", "favorite"}:
-        return error("请指定名称或收藏状态")
+    if "album_id" in data and not request.app[ADMIN].authorized(request):
+        return error("仅管理员可更改照片所属相册", 403)
+    if not data or data.keys() - {"title", "favorite", "album_id"}:
+        return error("请指定名称、相册或收藏状态")
     row = item(request)
+    lib = request.app[LIB]
+    album_id = data.get("album_id", row["album_id"])
+    if "album_id" in data:
+        if row["sample"] or row["ext"] not in PHOTOS:
+            return error("只有上传的照片可以更改相册")
+        if album_id is not None and (not isinstance(album_id, str) or not lib.has_album(album_id)):
+            return error("相册不存在，请重新选择")
     title = data.get("title", row["title"])
     liked = data.get("favorite", bool(row["favorite"]))
     if not isinstance(title, str) or not clean_title(title) or not isinstance(liked, bool):
         return error("名称或收藏状态无效")
-    lib = request.app[LIB]
     with lib.db:
-        lib.db.execute("UPDATE media SET title=?, favorite=? WHERE id=?",
-                       (clean_title(title), liked, row["id"]))
+        lib.db.execute("UPDATE media SET title=?, favorite=?, album_id=? WHERE id=?",
+                       (clean_title(title), liked, album_id, row["id"]))
     return web.json_response(dict(lib.get(row["id"])))
 
 

@@ -83,9 +83,9 @@ h1 svg {width:.88em;margin-left:.19em;color:#f1773c;transform:rotate(8deg)}
 
 /* Media library */
 .sectionbar {justify-content:space-between;margin:32px 0 18px}
-.hero[hidden]+section #seriesBar[hidden]+.sectionbar {margin-top:6px}
+.hero[hidden]+section #albumBar[hidden]+#seriesBar[hidden]+.sectionbar {margin-top:6px}
 h2 {font-size:24px;letter-spacing:.04em;line-height:1.4}
-.sectiontitle {gap:11px}
+.sectiontitle {gap:11px;min-width:0}
 #sprig {transform:rotate(-6deg)}
 #total {font-size:16px;color:var(--muted)}
 #heading button {margin-left:8px;vertical-align:middle;color:var(--muted)}
@@ -153,6 +153,50 @@ h2 {font-size:24px;letter-spacing:.04em;line-height:1.4}
 .rows .more {right:0}
 .rows .play {display:none}
 
+/* Family photo albums */
+#albumBar {margin-top:4px}
+.album-top,.album-top h2 {display:flex;align-items:center;gap:10px}
+.album-top {justify-content:space-between}
+.add-album {color:#b4471b;gap:5px;font-size:14px;font-weight:600}
+.add-album .icon,#editAlbum .icon {width:17px;height:17px}
+#newAlbum {background:#ffe9d6;border-radius:22px;padding:9px 16px}
+#newAlbum:hover {background:#ffdec1}
+#albumList {
+  display:flex;gap:14px;overflow-x:auto;padding:4px 4px 9px;margin:15px -4px -9px;
+  scrollbar-width:thin;scrollbar-color:#ebd9c7 transparent;
+}
+.album {
+  flex:none;width:clamp(180px,17vw,245px);text-align:left;justify-content:start;
+  padding:10px;gap:14px;border-radius:16px;background:#fffefa;border:1px solid var(--line);
+}
+.album[aria-pressed=true] {border-color:#ee915f;background:var(--tint);color:#ae4319}
+.album:hover {border-color:#efab84}
+.album-art {
+  width:64px;aspect-ratio:1;flex:none;display:grid;place-items:center;position:relative;
+  border-radius:11px;background:#f4ecdb;color:#ae7c45;
+}
+.album:first-child .album-art {color:#d96734;background:#ffe0c7}
+.album:last-child .album-art {color:#768c63;background:#e6eddf}
+.album-art .icon {width:26px;height:26px;stroke-width:1.6px}
+.album-art img {position:absolute;width:100%;height:100%;object-fit:cover;border-radius:inherit}
+.album span+span {min-width:0}
+.album strong {display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.album small {display:block;color:var(--muted);margin-top:4px}
+#albumBar:not([hidden]) ~ .sectionbar {gap:10px;flex-wrap:wrap}
+#albumBar:not([hidden]) ~ .sectionbar .actions {margin-left:auto}
+#albumBar:not([hidden]) ~ .sectionbar #heading {overflow-wrap:anywhere;font-size:21px}
+#editAlbum {width:30px;height:30px;color:var(--muted);flex:none;border-radius:50%}
+#editAlbum:hover {background:#f5ede2;color:var(--accent)}
+#albumFields {margin:0 0 16px;font-size:14px;color:#675b4d}
+#uploadAlbum,#moveTo,#albumName {
+  width:100%;min-width:0;padding:10px 12px;border-radius:10px;background:white;
+  font-size:16px;border:1px solid #e1dcd4;
+}
+#uploadAlbum {margin-top:7px;cursor:pointer}
+#albumError:not(:empty) {margin-top:8px;font-size:14px}
+#albumHint,.caption p {overflow-wrap:anywhere}
+#deleteAlbum {margin-right:auto}
+
 /* Menus, viewer and upload dialogs */
 #menu,dialog {border:0;border-radius:20px;box-shadow:0 8px 42px #291d121f;color:var(--ink);background:#fffefa}
 #menu {margin:0;inset:auto;padding:6px;border-radius:14px;border:1px solid var(--line)}
@@ -174,7 +218,7 @@ dialog h2 {font-size:21px;margin-bottom:22px}
 .buttons {justify-content:flex-end;gap:24px;margin-top:25px;font-size:15px}
 #newName {width:100%;border:1px solid #ddd6cd;background:white;padding:10px 14px;border-radius:10px}
 #warning {word-break:break-word}
-#confirm.red {background:#cc4938}
+#confirm.red,#saveAlbum.red {background:#cc4938}
 #drop {display:flex;flex-direction:column;border:2px dashed #f9c3a3;border-radius:15px;width:100%;padding:30px 6px;background:#fff8ee;color:var(--accent)}
 #drop .icon {width:42px;height:42px}
 #drop:hover,#drop.over {background:var(--tint)}
@@ -241,7 +285,7 @@ dialog h2 {font-size:21px;margin-bottom:22px}
 .job-name label {gap:6px;flex:none}
 .job input {width:76px;margin:0;padding:4px 6px}
 .job.danger small {color:inherit}
-#queue {max-height:26vh}
+#queue {max-height:26vh;overflow:auto}
 
 /* Tablet and mobile */
 @media(max-width:1150px) {
@@ -277,6 +321,14 @@ dialog h2 {font-size:21px;margin-bottom:22px}
   .hero::before {background-size:81% auto;mask-image:linear-gradient(90deg,transparent 32%,black 46%)}
   .hero {min-height:150px;border-radius:18px}
   .sectionbar {margin:21px 0 14px}
+  #albumBar:not([hidden]) ~ .sectionbar #heading {font-size:18px}
+  #albumList {gap:10px;margin-top:10px}
+  .album {width:146px;gap:9px;padding:8px;border-radius:13px;font-size:14px}
+  .album-art {width:46px;border-radius:9px}
+  .album-art .icon {width:22px;height:22px}
+  .album small {margin-top:2px;font-size:12px}
+  #newAlbum {padding:8px 12px}
+  #albumDialog .buttons {gap:12px;font-size:14px}
   h2 {font-size:20px}
   .actions,.sectiontitle {gap:10px}
   #sprig {width:21px}

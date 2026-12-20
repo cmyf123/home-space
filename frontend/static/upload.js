@@ -1,3 +1,5 @@
+import {fillAlbumSelect, showAlbumForm} from './albums.js';
+
 const $ = id => document.getElementById(id);
 const allTypes = $('files').accept;
 const videos = '.mp4,.webm,.m4v,.mov';
@@ -7,6 +9,7 @@ let manualNumbers = false;
 export function showUploader(options) {
   context = options;
   $('formats').open = false;
+  fillAlbumSelect($('uploadAlbum'), context.library.albums, context.albumId);
   const titles = new Set(context.library.items.filter(i => i.series).map(i => i.series));
   $('knownShows').replaceChildren(...Array.from(titles, title => new Option(title, title)));
   $('showName').value = context.series;
@@ -22,13 +25,25 @@ function setMode(seriesMode) {
   $('normalMode').setAttribute('aria-pressed', !tv);
   $('tvMode').setAttribute('aria-pressed', tv);
   $('tvFields').hidden = !tv;
+  $('albumFields').hidden = tv;
   $('queue').replaceChildren();
   $('uploadActions').hidden = true;
   $('files').accept = tv ? videos : allTypes;
-  $('dropHint').textContent = tv ? '可多选，按文件名排序，确认集号后上传' : '或将文件拖到这里，选择后自动上传';
+  updateHint();
   $('limit').textContent = (tv ? '支持 ' : '支持 JPG、PNG、GIF、WebP、') +
     'MP4、MOV、M4V 和 WebM。视频推荐 H.264 + AAC，单个文件不超过 ' + context.bytes(context.library.maxSize) + '。';
 }
+
+function updateHint() {
+  $('dropHint').textContent = tv ? '可多选，按文件名排序，确认集号后上传'
+    : $('uploadAlbum').value ? '选择或拖入后自动上传，仅照片加入相册' : '或将文件拖到这里，选择后自动上传';
+}
+$('uploadAlbum').onchange = updateHint;
+$('createUploadAlbum').onclick = () => showAlbumForm(null, album => {
+  context.library = context.albumCreated(album);
+  fillAlbumSelect($('uploadAlbum'), context.library.albums, album.id);
+  updateHint();
+});
 
 function nextNumber() {
   const series = $('showName').value.trim(), season = Number($('season').value);
@@ -114,6 +129,7 @@ function validEpisodes(series, season) {
 
 function lockForm(locked) {
   for (const input of $('tvFields').querySelectorAll('input')) input.disabled = locked;
+  $('uploadAlbum').disabled = $('createUploadAlbum').disabled = locked;
   $('tvMode').disabled = $('normalMode').disabled = $('drop').disabled = locked;
   $('cancelUpload').hidden = !locked;
   $('done').hidden = locked;
@@ -124,13 +140,14 @@ function lockForm(locked) {
 async function upload() {
   const series = tv ? $('showName').value.trim() : '';
   const season = Number($('season').value);
+  const albumId = $('uploadAlbum').value || null;
   if (sending || !pending.length || (tv && !validEpisodes(series, season))) return;
   sending = true;
   cancelled = false;
   lockForm(true);
   const jobs = pending;
   pending = [];
-  let success = 0;
+  let success = 0, photoCount = 0;
   for (const {row, number} of jobs) {
     if (number) number.disabled = true;
     row.lastChild.hidden = false;
@@ -141,7 +158,10 @@ async function upload() {
     progress.hidden = false;
     status.textContent = '正在上传…';
     try {
-      await send(file, progress, status, tv ? {series, season, episode:number.value} : null);
+      const photo = /\.(jpe?g|png|gif|webp)$/i.test(file.name);
+      const metadata = tv ? {series, season, episode:number.value} : photo && albumId ? {album_id:albumId} : null;
+      await send(file, progress, status, metadata);
+      if (photo) photoCount++;
       progress.value = 1;
       status.textContent = '上传成功';
       success++;
@@ -150,7 +170,9 @@ async function upload() {
       row.classList.add('danger');
     } finally { xhr = null; }
   }
-  context.library = await context.complete(success, series, season);
+  context.library = await context.complete({success, series, season, photoCount, albumId});
+  fillAlbumSelect($('uploadAlbum'), context.library.albums, albumId);
+  updateHint();
   if (tv) suggestEpisode();
   sending = false;
   lockForm(false);

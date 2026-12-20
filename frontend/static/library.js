@@ -37,9 +37,9 @@ export function groupShows(items) {
   return result;
 }
 
-export function selectItems(items, tab, series, season, query, sort) {
+export function selectItems(items, {tab, series, season, query, sort, albumId}) {
   let result = items.filter(item => {
-    if (tab === 'photo' && isVideo(item)) return false;
+    if (tab === 'photo' && (isVideo(item) || (albumId !== undefined && item.album_id !== albumId))) return false;
     if (tab === 'movie' && (!isVideo(item) || item.series)) return false;
     if (tab === 'heart' && !item.favorite) return false;
     if (tab === 'tv' && !item.series) return false;

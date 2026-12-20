@@ -2,6 +2,7 @@ import {date, bytes, api} from './common.js';
 import {showUploader} from './upload.js';
 import {icon} from './icons.js';
 import {isVideo, episodeOrder, episodeLabel, selectItems} from './library.js';
+import {fillAlbumSelect, renderAlbums, showAlbumForm} from './albums.js';
 
 const $ = id => document.getElementById(id);
 document.querySelectorAll('[data-icon]').forEach(el => el.outerHTML = icon(el.dataset.icon));
@@ -18,6 +19,7 @@ let active, viewing, slide, toastTimer;
 const fileURL = item => '/api/media/' + item.id + '/file';
 const endpoint = item => '/api/media/' + item.id;
 let selectedSeries = '', selectedSeason = 1;
+let selectedAlbum;
 const searchTips = {home:'搜索照片、电影、剧集', movie:'搜索电影名或文件名', tv:'搜索剧名、集名或集号',
                     photo:'搜索照片', heart:'搜索收藏'};
 function duration(seconds) {
@@ -65,7 +67,7 @@ function card(item) {
     node.querySelector('.thumb').insertAdjacentHTML('beforeend',
       '<span class="length">' + icon('tv') + item.seasons.size + ' 季 · ' + item.count + ' 集</span>');
     node.querySelector('.date').textContent = '更新于 ' + date(item);
-    node.querySelector('.open').onclick = () => changeTab('tv', item.title);
+    node.querySelector('.open').onclick = () => changeTab('tv', {series:item.title});
     return node;
   }
   if (item.series) {
@@ -93,7 +95,7 @@ function empty(text, label, action) {
 }
 function render() {
   if (!library) return;
-  const { items, admin, allowUploads } = library;
+  const { items, albums, admin, allowUploads } = library;
   $('rename').hidden = $('remove').hidden = $('sampleSetting').hidden = !admin;
   $('upload').hidden = $('addEpisodes').hidden = !(admin || allowUploads);
   $('adminLink').textContent = admin ? '管理后台 · 已登录' : '管理后台';
@@ -101,6 +103,17 @@ function render() {
   $('photos').textContent = items.filter(item => !isVideo(item)).length;
   $('movies').textContent = items.filter(item => isVideo(item) && !item.series).length;
   $('shows').textContent = new Set(items.filter(item => item.series).map(item => item.series)).size;
+
+  const query = $('search').value.trim();
+  const album = albums.find(a => a.id === selectedAlbum);
+  if (!albums.length || (selectedAlbum && !album)) selectedAlbum = undefined;
+  $('albumBar').hidden = tab !== 'photo' || !(albums.length || admin || allowUploads);
+  $('newAlbum').hidden = !(admin || allowUploads);
+  $('editAlbum').hidden = !admin || !album || !!query;
+  if (!$('albumBar').hidden) renderAlbums(library, selectedAlbum, selectAlbum);
+  const tip = selectedSeries ? '搜索本季剧集' : album ? '搜索相册内的照片' : searchTips[tab];
+  $('search').placeholder = tip;
+  $('search').setAttribute('aria-label', tip);
 
   if (selectedSeries) {
     const seasons = [...new Set(items.filter(item => item.series === selectedSeries)
@@ -113,13 +126,14 @@ function render() {
   }
   $('sortControl').hidden = !!selectedSeries;
   $('seriesBar').hidden = $('seasonPicker').hidden = !selectedSeries;
-  const query = $('search').value.trim();
   const welcome = tab === 'home' && !query;
   document.querySelector('.hero').hidden = $('sprig').hidden = !welcome;
-  shown = selectItems(items, tab, selectedSeries, selectedSeason, query, $('sort').value);
+  shown = selectItems(items, {tab, series:selectedSeries, season:selectedSeason,
+    query, sort:$('sort').value, albumId:selectedAlbum});
   const count = shown.length;
+  const photoHeading = selectedAlbum === null ? '未分类' : album?.name;
   $('heading').textContent = query ? (tab === 'movie' ? count + ' 部电影' : '搜索结果 · ' + count)
-    : selectedSeries ? '共 ' + count + ' 集' : category[tab];
+    : selectedSeries ? '共 ' + count + ' 集' : photoHeading || category[tab];
   $('total').hidden = !!(welcome || selectedSeries || query);
   $('total').textContent = count;
   if (query) {
@@ -136,6 +150,7 @@ function render() {
   if (!shown.length) {
     if (query) empty(tab === 'movie' ? '未找到匹配的电影' : '当前分类没有匹配的内容', '清除搜索', clearSearch);
     else if (!admin && !allowUploads) empty('这里还没有内容，家庭上传已暂停', '刷新', refresh);
+    else if (tab === 'photo') empty(album ? '给这个相册添上第一张照片吧' : '这里还没有照片', '上传照片', openUpload);
     else if (tab === 'tv') empty('还没有电视剧，上传后可按季选集播放', '上传电视剧', openUpload);
     else if (tab === 'heart') empty('点击爱心，收藏喜欢的照片和电影', '返回首页', () => changeTab('home'));
     else empty('这里还空着，放一张喜欢的照片吧', '上传照片或电影', openUpload);
@@ -146,17 +161,28 @@ function clearSearch() {
   limit = pageSize;
   render();
 }
+function selectAlbum(id) {
+  selectedAlbum = id;
+  clearSearch();
+}
+function editAlbum(album) {
+  showAlbumForm(album, async saved => {
+    await refresh();
+    selectAlbum(saved?.id);
+    if (album) toast(saved ? '相册名称已保存' : '相册已删除，照片已保留');
+  });
+}
+$('newAlbum').onclick = () => editAlbum(null);
+$('editAlbum').onclick = () => editAlbum(library.albums.find(a => a.id === selectedAlbum));
 $('seasonPicker').onchange = () => {
   selectedSeason = Number($('seasonPicker').value);
   clearSearch();
 };
-function changeTab(name, series = '', season = 1) {
+function changeTab(name, {series = '', season = 1, albumId} = {}) {
   tab = name;
   selectedSeries = series;
   selectedSeason = season;
-  const tip = series ? '搜索本季剧集' : searchTips[tab];
-  $('search').placeholder = tip;
-  $('search').setAttribute('aria-label', tip);
+  selectedAlbum = albumId;
   document.querySelector('.bar').classList.toggle('scoped', tab !== 'home');
   limit = pageSize;
   $('search').value = '';
@@ -235,7 +261,7 @@ function openSlide(index) {
   $('caption').textContent = item.series
     ? [item.series, episodeLabel(item), item.title].join(' · ') : item.title;
   $('detail').textContent = [date(item), bytes(item.size), item.ext.slice(1).toUpperCase(),
-    item.sample ? '示例' : ''].filter(Boolean).join(' · ');
+    item.sample ? '示例' : '', library.albums.find(album => album.id === item.album_id)?.name].filter(Boolean).join(' · ');
   $('like').setAttribute('aria-pressed', !!item.favorite);
   download($('download'), item);
 }
@@ -265,6 +291,7 @@ $('viewer').onkeydown = event => {
 const menu = $('menu');
 function showMenu(item, button) {
   active = item;
+  $('movePhoto').hidden = !library.admin || item.sample || isVideo(item) || !library.albums.length;
   download($('save'), item);
   const rect = button.getBoundingClientRect();
   menu.showPopover();
@@ -274,30 +301,33 @@ function showMenu(item, button) {
 }
 window.addEventListener('scroll', () => menu.hidePopover(), {passive:true});
 $('save').onclick = () => menu.hidePopover();
-function manage(removing) {
+function manage(action) {
   menu.hidePopover();
-  $('manageTitle').textContent = removing ? '删除文件' : '重命名';
+  const removing = action === 'remove', moving = action === 'movePhoto';
+  $('manageTitle').textContent = moving ? '更改相册' : removing ? '删除文件' : '重命名';
   $('confirm').textContent = removing ? '确认删除' : '保存';
   $('confirm').classList.toggle('red', removing);
-  $('newName').hidden = $('newName').disabled = removing;
+  $('newName').hidden = $('newName').disabled = removing || moving;
+  $('moveTo').hidden = !moving;
+  if (moving) fillAlbumSelect($('moveTo'), library.albums, active.album_id);
   $('warning').hidden = !removing;
   $('warning').textContent = '确定删除「' + active.title + '」吗？所有家庭成员都将无法访问，删除后不可恢复。';
   $('newName').value = active.title;
   $('manage').showModal();
-  if (!removing) $('newName').select();
+  if (!removing && !moving) $('newName').select();
 }
-$('rename').onclick = () => manage(false);
-$('remove').onclick = () => manage(true);
+for (const action of ['rename', 'remove', 'movePhoto']) $(action).onclick = () => manage(action);
 $('editForm').onsubmit = async event => {
   event.preventDefault();
-  const removing = $('newName').disabled;
+  const removing = !$('warning').hidden, moving = !$('moveTo').hidden;
   $('confirm').disabled = true;
   try {
     if (removing) await api(endpoint(active), 'DELETE');
+    else if (moving) await api(endpoint(active), 'PATCH', {album_id:$('moveTo').value || null});
     else await api(endpoint(active), 'PATCH', {title:$('newName').value});
     $('manage').close();
     await refresh();
-    toast(removing ? '文件已删除' : '名称已保存');
+    toast(removing ? '文件已删除' : moving ? '照片所属相册已更新' : '名称已保存');
   } catch (error) { toast(error.message); }
   finally { $('confirm').disabled = false; }
 };
@@ -323,13 +353,19 @@ function openUpload() {
   if (!library) return refresh();
   if (!library.admin && !library.allowUploads) return toast('家庭上传已暂停');
   showUploader({
-    library, tv:tab === 'tv', series:selectedSeries, season:selectedSeason, bytes, toast,
-    async complete(success, series, season) {
+    library, tv:tab === 'tv', series:selectedSeries, season:selectedSeason, albumId:selectedAlbum, bytes, toast,
+    albumCreated(album) {
+      library.albums = [album, ...library.albums];
+      render();
+      return library;
+    },
+    async complete({success, series, season, photoCount, albumId}) {
       await refresh();
       if (!success) return library;
       $('sort').value = 'new';
       $('order').textContent = '最新上传';
-      changeTab(series ? 'tv' : 'home', series, season);
+      if (photoCount && (albumId || tab === 'photo')) changeTab('photo', {albumId});
+      else changeTab(series ? 'tv' : 'home', {series, season});
       return library;
     },
   });

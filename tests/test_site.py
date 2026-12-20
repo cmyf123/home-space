@@ -1,6 +1,8 @@
+import asyncio
 import io
 import os
 import secrets
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,6 +15,7 @@ from PIL import Image
 
 from backend.library import EXAMPLES
 from backend.admin import set_password
+from backend.media import photo_cover
 from backend.server import LIB
 from backend.server import create_app as api
 from frontend.server import create_app as website
@@ -82,13 +85,106 @@ class SiteTests(unittest.IsolatedAsyncioTestCase):
         set_password(db, secrets.token_urlsafe(20))
         self.assertEqual((await self.site.get("/api/admin/overview")).status, 403)
 
-    async def upload(self, name, data):
-        return await self.site.post("/api/media", params={"name": name}, headers=WRITE, data=data)
+    async def upload(self, name, data, **params):
+        return await self.site.post("/api/media", params={"name": name, **params}, headers=WRITE, data=data)
 
     async def catalog(self):
         response = await self.site.get("/api/media")
         self.assertEqual(response.status, 200)
         return await response.json()
+
+    async def create_album(self, name):
+        return await self.site.post("/api/albums", json={"name": name}, headers=WRITE)
+
+    async def test_albums_upload_restart_and_organize(self):
+        first = await self.create_album("  夏天的旅行  ")
+        self.assertEqual(first.status, 201)
+        album = await first.json()
+        self.assertEqual(album["name"], "夏天的旅行")
+        other = await (await self.create_album("周末")).json()
+        data = (EXAMPLES / "lake.jpg").read_bytes()
+        photo = await (await self.upload("湖边.jpg", data, album_id=album["id"])).json()
+        self.assertEqual(photo["album_id"], album["id"])
+        plain = await (await self.upload("照片.jpg", data)).json()
+        self.assertIsNone(plain["album_id"])
+        path = "/api/media/" + photo["id"]
+        await self.site.patch(path, json={"favorite": True}, headers=WRITE)
+        await self.site.close()
+        await self.backend.close()
+        await self.start()
+        catalog = await self.catalog()
+        self.assertEqual(catalog["albums"], [other, album])
+        self.assertEqual([i["id"] for i in catalog["items"] if i["album_id"] == album["id"]], [photo["id"]])
+        self.assertEqual((await self.site.patch(path, json={"album_id": None}, headers=WRITE)).status, 403)
+        url = "/api/albums/" + other["id"]
+        self.assertEqual((await self.site.patch(url, json={"name": "改名"}, headers=WRITE)).status, 403)
+        self.assertEqual((await self.site.delete(url, headers=WRITE)).status, 403)
+        await self.login()
+        renamed = await self.site.patch(url, json={"name": "周末的湖边"}, headers=WRITE)
+        self.assertEqual((await renamed.json())["name"], "周末的湖边")
+        for bad in ("missing", 3, [], {}):
+            self.assertEqual((await self.site.patch(path, json={"album_id": bad}, headers=WRITE)).status, 400)
+        moved = await self.site.patch(path, json={"album_id": other["id"]}, headers=WRITE)
+        self.assertEqual((await moved.json())["album_id"], other["id"])
+        self.assertEqual((await self.site.delete(url, headers=WRITE)).status, 204)
+        remaining = await self.catalog()
+        self.assertEqual(remaining["albums"], [album])
+        self.assertTrue(all(i["album_id"] is None for i in remaining["items"]))
+        self.assertEqual(await (await self.site.get(path + "/file")).read(), data)
+
+    async def test_album_validation_and_upload_permissions(self):
+        for bad in (None, 123, " ", "全部照片", "未分类", "a\nb", "长" * 61):
+            self.assertEqual((await self.create_album(bad)).status, 400)
+        album = await (await self.create_album("旅行 Trip")).json()
+        self.assertEqual((await self.create_album(" 旅行 trip ")).status, 409)
+        self.assertEqual((await self.upload("a.jpg", b"data", album_id="missing")).status, 400)
+        self.assertEqual((await self.upload("a.mp4", b"data", album_id=album["id"])).status, 415)
+        self.assertEqual([p.name for p in self.root.iterdir()], ["library.db"])
+        await self.login()
+        await self.site.patch("/api/settings", json={"allowUploads": False}, headers=WRITE)
+        self.assertEqual((await self.create_album("家人")).status, 201)
+        await self.site.post("/api/admin/logout", headers=WRITE)
+        self.assertEqual((await self.create_album("新相册")).status, 403)
+        self.assertEqual((await self.upload("a.jpg", b"data", album_id=album["id"])).status, 403)
+
+    async def test_album_upgrade_keeps_old_photos(self):
+        await self.site.close()
+        await self.backend.close()
+        with sqlite3.connect(self.root / "library.db") as db:
+            db.execute("ALTER TABLE media DROP COLUMN album_id")
+            db.execute("DROP TABLE albums")
+            db.execute("""INSERT INTO media(id,title,ext,created,size) VALUES ('old','老照片','.jpg','2026-01-02',3)""")
+        db.close()
+        await self.start()
+        catalog = await self.catalog()
+        self.assertEqual(catalog["albums"], [])
+        old = next(item for item in catalog["items"] if item["id"] == "old")
+        self.assertIsNone(old["album_id"])
+        self.assertEqual(old["title"], "老照片")
+        album = await (await self.create_album("老相册")).json()
+        await self.login()
+        response = await self.site.patch("/api/media/old", json={"album_id": album["id"]}, headers=WRITE)
+        self.assertEqual((await response.json())["album_id"], album["id"])
+
+    async def test_album_removed_during_upload(self):
+        await self.login()
+        album = await (await self.create_album("临时相册")).json()
+        loop = asyncio.get_running_loop()
+
+        async def remove_album():
+            response = await self.site.delete("/api/albums/" + album["id"], headers=WRITE)
+            self.assertEqual(response.status, 204)
+
+        def make_cover(*args):
+            photo_cover(*args)
+            # The cover worker is off the event loop. Finish a second request before it returns.
+            asyncio.run_coroutine_threadsafe(remove_album(), loop).result(timeout=5)
+
+        with patch("backend.server.photo_cover", make_cover):
+            result = await self.upload("lake.jpg", (EXAMPLES / "lake.jpg").read_bytes(), album_id=album["id"])
+        self.assertEqual(result.status, 409)
+        self.assertFalse(any(self.root.glob("*.jpg")))
+        self.assertTrue(all(item["sample"] for item in (await self.catalog())["items"]))
 
     async def test_photo_shared_edits_restart_and_delete(self):
         await self.login()
