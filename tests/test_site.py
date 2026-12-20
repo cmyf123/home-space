@@ -108,14 +108,15 @@ class SiteTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.status, 201)
             item = await result.json()
             key = item["id"]
+            folder = Path("images", "夏天-" + album["id"][:8]) if "album_id" in params else Path("tv" if params else "movies")
             for suffix in (item["ext"], ".cover.jpg"):
-                primary = self.root / (key + suffix)
-                copy = self.backup / (key + suffix)
+                primary = self.root / folder / (key + suffix)
+                copy = self.backup / folder / (key + suffix)
                 self.assertFalse(primary.samefile(copy))
                 self.assertEqual(copy.read_bytes(), primary.read_bytes())
                 if suffix == item["ext"]:
                     self.assertEqual(copy.read_bytes(), original)
-        self.assertEqual(len(list(self.backup.iterdir())), 6)
+        self.assertEqual(len([p for p in self.backup.rglob("*") if p.is_file()]), 6)
         self.assertNotIn("backupDisk", await self.catalog())
         await self.login()
         overview = await (await self.site.get("/api/admin/overview")).json()
@@ -123,8 +124,8 @@ class SiteTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(overview["backupDisk"]["writable"])
         self.assertGreater(overview["backupDisk"]["total"], 0)
         self.assertEqual((await self.site.delete("/api/media/" + key, headers=WRITE)).status, 204)
-        self.assertFalse((self.root / (key + ".mp4")).exists())
-        self.assertEqual((self.backup / (key + ".mp4")).read_bytes(), original)
+        self.assertFalse((self.root / "tv" / (key + ".mp4")).exists())
+        self.assertEqual((self.backup / "tv" / (key + ".mp4")).read_bytes(), original)
 
     async def test_unavailable_backup_does_not_publish_upload(self):
         await self.login()
@@ -140,8 +141,8 @@ class SiteTests(unittest.IsolatedAsyncioTestCase):
         overview = await (await self.site.get("/api/admin/overview")).json()
         self.assertFalse(overview["backupDisk"]["writable"])
         self.assertEqual(await self.catalog(), before)
-        self.assertFalse(any(self.root.glob("*.jpg")))
-        self.assertFalse(list(self.backup.iterdir()))
+        self.assertFalse(any(self.root.rglob("*.jpg")))
+        self.assertFalse([p for p in self.backup.rglob("*") if p.is_file()])
         self.backup.rmdir()
         offline.rename(self.backup)
         self.assertEqual((await self.upload("lake.jpg", data)).status, 201)
@@ -158,8 +159,8 @@ class SiteTests(unittest.IsolatedAsyncioTestCase):
                 response = await self.upload("dog.jpg", data)
                 self.assertEqual(response.status, status)
                 self.assertEqual(await self.catalog(), before)
-                self.assertEqual([p.name for p in self.root.iterdir()], ["library.db"])
-                self.assertFalse(list(self.backup.iterdir()))
+                self.assertEqual([p.name for p in self.root.rglob("*") if p.is_file()], ["library.db"])
+                self.assertFalse([p for p in self.backup.rglob("*") if p.is_file()])
 
     async def test_storage_directories_must_be_distinct(self):
         alias = self.root.with_name("alias")
@@ -167,6 +168,65 @@ class SiteTests(unittest.IsolatedAsyncioTestCase):
         for backup in (self.root, alias, self.root / "subdir", self.root.parent):
             with self.assertRaisesRegex(ValueError, "HOME_BACKUP"):
                 api(self.root, backup)
+
+    async def test_legacy_files_migration_and_album_rename(self):
+        from backend.organize import organize
+        from backend.server import STORAGE
+
+        album = await (await self.create_album("春游")).json()
+        content = (EXAMPLES / "lake.jpg").read_bytes()
+        photo = await (await self.upload("lake.jpg", content, album_id=album["id"])).json()
+        path = "/api/media/" + photo["id"]
+        folder = Path("images", "春游-" + album["id"][:8])
+        names = [photo["id"] + suffix for suffix in (".jpg", ".cover.jpg")]
+        for root in (self.root, self.backup):
+            for name in names:
+                (root / folder / name).rename(root / name)
+        self.assertEqual(await (await self.site.get(path + "/file")).read(), content)
+        self.assertEqual((await self.site.get(path + "/cover")).status, 200)
+        app = self.backend.app
+        self.assertEqual(organize(app[LIB], app[STORAGE]), 4)
+        self.assertEqual(organize(app[LIB], app[STORAGE]), 0)
+        await self.login()
+        url = "/api/albums/" + album["id"]
+        renamed = await self.site.patch(url, json={"name": "../新/相册"}, headers=WRITE)
+        self.assertEqual(renamed.status, 200)
+        new = Path("images", "_新_相册-" + album["id"][:8])
+        for root in (self.root, self.backup):
+            self.assertFalse((root / folder).exists())
+            self.assertEqual((root / new / names[0]).read_bytes(), content)
+        self.assertEqual((await self.site.delete(url, headers=WRITE)).status, 204)
+        for root in (self.root, self.backup):
+            self.assertFalse((root / new).exists())
+            for name in names:
+                self.assertTrue((root / "images" / name).is_file())
+        self.assertEqual(await (await self.site.get(path + "/file")).read(), content)
+
+    async def test_move_conflict_keeps_both_copies_and_album(self):
+        await self.login()
+        album = await (await self.create_album("周末")).json()
+        data = (EXAMPLES / "family.jpg").read_bytes()
+        photo = await (await self.upload("family.jpg", data)).json()
+        target = Path("images", "周末-" + album["id"][:8])
+        (self.backup / target).mkdir()
+        conflict = self.backup / target / (photo["id"] + ".cover.jpg")
+        conflict.write_bytes(b"keep")
+        url = "/api/media/" + photo["id"]
+        result = await self.site.patch(url, json={"album_id": album["id"]}, headers=WRITE)
+        self.assertEqual(result.status, 503)
+        self.assertEqual(conflict.read_bytes(), b"keep")
+        self.assertIsNone(self.backend.app[LIB].get(photo["id"])["album_id"])
+        for root in (self.root, self.backup):
+            self.assertEqual((root / "images" / (photo["id"] + ".jpg")).read_bytes(), data)
+
+    async def test_linked_subfolder_is_rejected(self):
+        outside = self.root.parent / "outside"
+        outside.mkdir()
+        (self.backup / "images").symlink_to(outside, target_is_directory=True)
+        result = await self.upload("dog.jpg", (EXAMPLES / "dog.jpg").read_bytes())
+        self.assertEqual(result.status, 503)
+        self.assertFalse(list(outside.iterdir()))
+        self.assertFalse(list(self.root.rglob("*.jpg")))
 
     async def test_albums_upload_restart_and_organize(self):
         first = await self.create_album("  夏天的旅行  ")
@@ -211,7 +271,7 @@ class SiteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.create_album(" 旅行 trip ")).status, 409)
         self.assertEqual((await self.upload("a.jpg", b"data", album_id="missing")).status, 400)
         self.assertEqual((await self.upload("a.mp4", b"data", album_id=album["id"])).status, 415)
-        self.assertEqual([p.name for p in self.root.iterdir()], ["library.db"])
+        self.assertEqual([p.name for p in self.root.rglob("*") if p.is_file()], ["library.db"])
         await self.login()
         await self.site.patch("/api/settings", json={"allowUploads": False}, headers=WRITE)
         self.assertEqual((await self.create_album("家人")).status, 201)
@@ -255,8 +315,8 @@ class SiteTests(unittest.IsolatedAsyncioTestCase):
         with patch("backend.server.photo_cover", make_cover):
             result = await self.upload("lake.jpg", (EXAMPLES / "lake.jpg").read_bytes(), album_id=album["id"])
         self.assertEqual(result.status, 409)
-        self.assertFalse(any(self.root.glob("*.jpg")))
-        self.assertFalse(list(self.backup.iterdir()))
+        self.assertFalse(any(self.root.rglob("*.jpg")))
+        self.assertFalse([p for p in self.backup.rglob("*") if p.is_file()])
         self.assertTrue(all(item["sample"] for item in (await self.catalog())["items"]))
 
     async def test_photo_shared_edits_restart_and_delete(self):
@@ -283,7 +343,7 @@ class SiteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(items[0]["title"], "新名称")
         self.assertEqual((await self.site.delete(path, headers=WRITE)).status, 204)
         self.assertEqual((await self.site.get(path + "/file")).status, 404)
-        self.assertEqual(list(self.root.glob("*.jpg")), [])
+        self.assertEqual(list(self.root.rglob("*.jpg")), [])
 
     async def test_movie_seek(self):
         data = (EXAMPLES / "sea.mp4").read_bytes()
@@ -326,7 +386,7 @@ class SiteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await upload(name="duplicate.mp4")).status, 409)
         self.assertEqual((await upload(season=1)).status, 201)
         self.assertEqual((await upload(episode=11)).status, 201)
-        self.assertEqual(len(list(self.root.glob("*.mp4"))), 3)
+        self.assertEqual(len(list(self.root.rglob("*.mp4"))), 3)
         path = "/api/media/" + episode["id"]
         await self.site.patch(path, json={"title": "重逢"}, headers=WRITE)
         await self.site.close()
@@ -345,8 +405,8 @@ class SiteTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.upload(name, b"not media")).status, 415)
         self.assertEqual((await self.upload("empty.jpg", b"")).status, 400)
         self.assertEqual(await self.catalog(), before)
-        self.assertEqual([p.name for p in self.root.iterdir()], ["library.db"])
-        self.assertFalse(list(self.backup.iterdir()))
+        self.assertEqual([p.name for p in self.root.rglob("*") if p.is_file()], ["library.db"])
+        self.assertFalse([p for p in self.backup.rglob("*") if p.is_file()])
 
     async def test_access(self):
         self.assertEqual((await self.site.delete("/api/media/cake")).status, 403)

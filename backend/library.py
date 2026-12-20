@@ -1,5 +1,9 @@
+import re
 import sqlite3
 from pathlib import Path
+
+from .media import PHOTOS
+from .storage import media_path
 
 EXAMPLES = Path(__file__).resolve().parent / "examples"
 SAMPLES = [
@@ -88,11 +92,43 @@ class Library:
     def get(self, key):
         return self.db.execute("SELECT * FROM media WHERE id=?", (key,)).fetchone()
 
+    def directory(self, ext, album_id=None, series=None):
+        if ext not in PHOTOS:
+            return Path("tv" if series else "movies")
+        if not album_id:
+            return Path("images")
+        album = self.db.execute("SELECT name FROM albums WHERE id=?", (album_id,)).fetchone()
+        if not album:
+            raise ValueError("相册不存在")
+        return self.album_folder(album["name"], album_id)
+
+    @staticmethod
+    def album_folder(name, album_id):
+        # Keep Chinese names readable, avoiding reserved characters and collisions.
+        name = re.sub(r'[<>:"/\\|?*]', "_", name).strip(". ") or "相册"
+        return Path("images") / f"{name}-{album_id[:8]}"
+
+    @staticmethod
+    def filenames(row):
+        return row["id"] + row["ext"], row["id"] + ".cover.jpg"
+
+    def organize(self, row, destination, move):
+        old = self.directory(row["ext"], row["album_id"], row["series"])
+        for name in self.filenames(row):
+            move(old / name, destination / name)
+            # Older releases wrote directly under the two storage roots.
+            move(Path(name), destination / name)
+
     def paths(self, row):
         key = row["id"]
         if row["sample"]:
             return EXAMPLES / (key + row["ext"]), EXAMPLES / (key + ".jpg")
-        return self.root / (key + row["ext"]), self.root / (key + ".cover.jpg")
+        folder = self.directory(row["ext"], row["album_id"], row["series"])
+        paths = []
+        for name in self.filenames(row):
+            path = media_path(self.root, folder / name)
+            paths.append(path if path.exists() else media_path(self.root, Path(name)))
+        return tuple(paths)
 
     def remove(self, row):
         with self.db:

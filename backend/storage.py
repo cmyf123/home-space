@@ -3,10 +3,30 @@ import asyncio
 import logging
 import os
 import shutil
+from contextlib import contextmanager
 from pathlib import Path
 
 
+def media_path(root, relative):
+    """Reject links in managed subdirectories before reading, writing or moving files."""
+    if relative.is_absolute() or ".." in relative.parts:
+        raise ValueError("无效的媒体路径")
+    path = root
+    for part in relative.parts:
+        path = path / part
+        if path.is_symlink():
+            raise OSError("媒体路径中不能包含符号链接")
+    return path
+
+
 class Storage:
+    @classmethod
+    def configured(cls, root=None, backup=None):
+        from .admin import DATA
+        root = Path(root or os.getenv("HOME_DATA") or DATA).resolve()
+        default = "backup" if root.name == "data" else root.name + "-backup"
+        return cls(root, Path(backup or os.getenv("HOME_BACKUP") or root.with_name(default)))
+
     def __init__(self, primary: Path, backup: Path):
         self.primary = primary.resolve()
         self.backup = backup.resolve()
@@ -23,6 +43,46 @@ class Storage:
         # Never recreate a disappeared mount or silently write to the disk underneath it.
         if not os.path.samestat(directory.stat(), self.identities[directory]):
             raise OSError("存储目录已更换，请检查挂载后重启")
+
+    @contextmanager
+    def moves(self):
+        """Rename within each disk, undoing moves if either disk or the DB fails."""
+        moved = []
+
+        def move(old, new):
+            if old == new:
+                return 0
+            before = len(moved)
+            for root in (self.primary, self.backup):
+                self.check(root)
+                source = media_path(root, old)
+                if not source.exists():
+                    continue  # Legacy files may have no backup.
+                target = media_path(root, new)
+                if target.exists():
+                    raise FileExistsError(target)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                source.rename(target)
+                moved.append((source, target))
+            return len(moved) - before
+
+        try:
+            yield move
+        except BaseException:
+            for source, target in reversed(moved):
+                try:
+                    target.rename(source)
+                except OSError:
+                    logging.exception("还原媒体路径失败 %s", source)
+            raise
+        else:
+            # Leave folders containing retained backups or active uploads untouched.
+            for folder in {src.parent for src, _ in moved if src.parent.parent.name == "images"}:
+                if folder not in self.identities:
+                    try:
+                        folder.rmdir()
+                    except OSError:
+                        pass
 
     def overview(self):
         def describe(directory, host_var):
@@ -45,8 +105,8 @@ class Upload:
         self.storage = storage
         self.original = original
         self.cover = cover
-        self.backup = storage.backup / original.name
-        self.partial = storage.backup / (original.name + ".part")
+        self.backup = storage.backup / original.relative_to(storage.primary)
+        self.partial = self.backup.with_name(original.name + ".part")
         self.owned = []
 
     def create(self, path):
@@ -57,6 +117,8 @@ class Upload:
     async def receive(self, stream):
         self.storage.check(self.storage.primary)
         self.storage.check(self.storage.backup)
+        for root, path in ((self.storage.primary, self.original), (self.storage.backup, self.backup)):
+            media_path(root, path.relative_to(root)).parent.mkdir(parents=True, exist_ok=True)
         with self.create(self.original) as primary, self.create(self.partial) as backup:
             def write(chunk):
                 primary.write(chunk)
@@ -72,7 +134,7 @@ class Upload:
         self.storage.check(self.storage.backup)
         if self.partial.stat().st_size != size:
             raise OSError("备份文件大小不符")
-        with self.cover.open("rb") as source, self.create(self.storage.backup / self.cover.name) as dest:
+        with self.cover.open("rb") as source, self.create(self.backup.parent / self.cover.name) as dest:
             shutil.copyfileobj(source, dest)
             sync(dest)
         if self.backup.exists():

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from aiohttp import web
 
-from .admin import DATA, AdminAccess
+from .admin import AdminAccess
 from .library import Library
 from .media import MOVIES, PHOTOS, InvalidMedia, movie_cover, photo_cover
 from .storage import Storage, Upload
@@ -38,7 +38,8 @@ async def guard(request, handler):
     except OSError as exc:
         if exc.errno == errno.ENOSPC:
             return error("服务器存储空间不足", 507)
-        raise
+        logging.warning("操作媒体目录失败: %s", exc)
+        return error("无法操作媒体目录，请检查两处存储的权限和文件冲突", 503)
 
 
 def item(request):
@@ -129,11 +130,15 @@ async def save_album(request):
     name = name.strip()
     if name in ("全部照片", "未分类"):
         return error("请换一个相册名称")
-    db = request.app[LIB].db
+    lib = request.app[LIB]
+    db = lib.db
     album_id = key or uuid.uuid4().hex
     try:
-        with db:
+        with request.app[STORAGE].moves() as move, db:
             if key:
+                target = lib.album_folder(name, key)
+                for row in db.execute("SELECT * FROM media WHERE album_id=?", (key,)):
+                    lib.organize(row, target, move)
                 if not db.execute("UPDATE albums SET name=? WHERE id=?", (name, key)).rowcount:
                     return error("相册已被移除，请刷新页面", 404)
             else:
@@ -147,8 +152,11 @@ async def save_album(request):
 async def remove_album(request):
     if not request.app[ADMIN].authorized(request):
         return error("仅管理员可删除相册", 403)
-    db = request.app[LIB].db
-    with db:
+    lib = request.app[LIB]
+    db = lib.db
+    with request.app[STORAGE].moves() as move, db:
+        for row in db.execute("SELECT * FROM media WHERE album_id=?", (request.match_info["key"],)):
+            lib.organize(row, Path("images"), move)
         # The foreign key clears album_id. Files and photos stay in the library.
         if not db.execute("DELETE FROM albums WHERE id=?", (request.match_info["key"],)).rowcount:
             return error("相册已被移除，请刷新页面", 404)
@@ -194,7 +202,9 @@ async def upload(request):
             return error("该季已有这一集，请检查集号", 409)
 
     key = uuid.uuid4().hex
-    original, cover = lib.paths({"id": key, "sample": False, "ext": ext})
+    directory = lib.directory(ext, album_id, series)
+    original = lib.root / directory / (key + ext)
+    cover = lib.root / directory / (key + ".cover.jpg")
     files = Upload(request.app[STORAGE], original, cover)
     async with request.app[SLOTS]:
         # Only publish the library entry after both copies have been written.
@@ -211,8 +221,8 @@ async def upload(request):
                 duration = await asyncio.to_thread(movie_cover, original, cover, ext)
             await asyncio.to_thread(files.mirror_cover, size)
             # The library may have changed while we received the file and generated its cover.
-            if album_id and not lib.has_album(album_id):
-                return error("相册已被移除，请重新选择", 409)
+            if album_id and (not lib.has_album(album_id) or directory != lib.directory(ext, album_id)):
+                return error("相册已变更，请重新选择后上传", 409)
             if series and lib.has_episode(series, season, episode):
                 return error("该季已有这一集，请检查集号", 409)
             lib.insert(key, title, ext, datetime.now(timezone.utc).isoformat(), size, duration,
@@ -250,7 +260,9 @@ async def edit(request):
     liked = data.get("favorite", bool(row["favorite"]))
     if not isinstance(title, str) or not clean_title(title) or not isinstance(liked, bool):
         return error("名称或收藏状态无效")
-    with lib.db:
+    with request.app[STORAGE].moves() as move, lib.db:
+        if row["album_id"] != album_id:
+            lib.organize(row, lib.directory(row["ext"], album_id), move)
         lib.db.execute("UPDATE media SET title=?, favorite=?, album_id=? WHERE id=?",
                        (clean_title(title), liked, album_id, row["id"]))
     return web.json_response(dict(lib.get(row["id"])))
@@ -279,10 +291,8 @@ async def serve(request):
 
 def create_app(root=None, backup=None):
     app = web.Application(middlewares=[guard], client_max_size=16384)
-    root = Path(root or os.getenv("HOME_DATA") or DATA).resolve()
-    backup = backup or os.getenv("HOME_BACKUP") or root.with_name("backup" if root.name == "data" else root.name + "-backup")
-    app[STORAGE] = Storage(root, Path(backup))
-    app[LIB] = Library(root)
+    app[STORAGE] = Storage.configured(root, backup)
+    app[LIB] = Library(app[STORAGE].primary)
     app[ADMIN] = AdminAccess(app[LIB].db)
     app[SLOTS] = asyncio.Semaphore(2)
     app[MAX_SIZE] = int(os.getenv("HOME_MAX_MB", "20480")) * 1024 * 1024

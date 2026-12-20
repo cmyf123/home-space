@@ -321,10 +321,10 @@ if __name__ == "__main__":
             with sync_playwright() as p:
                 browser = p.chromium.launch(executable_path=shutil.which("chromium"))
                 exercise(browser.new_page(has_touch=True), env["HOME_ADMIN_PASSWORD"])
-                originals = [p for p in Path(env["HOME_DATA"]).iterdir() if p.name != "library.db"]
+                originals = [p for p in Path(env["HOME_DATA"]).rglob("*") if p.is_file() and p.name != "library.db"]
                 assert originals
                 for original in originals:
-                    assert (Path(env["HOME_BACKUP"]) / original.name).read_bytes() == original.read_bytes()
+                    assert (Path(env["HOME_BACKUP"]) / original.relative_to(env["HOME_DATA"])).read_bytes() == original.read_bytes()
                 browser.close()
         finally:
             process.terminate()

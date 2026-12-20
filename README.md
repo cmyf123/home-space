@@ -73,6 +73,41 @@ python -m backend.admin
 
 新上传的每张照片、每部电影、每一集电视剧都会分块写入两个目录。只有两份原件和封面都保存成功后，文件才出现在媒体库中。任一目录不可写、空间不足或发生写入错误时，上传会失败，系统会尝试清理本次产生的文件。排除故障后请重新上传。网站删除文件时保留备份。**双份保存不包括数据库，仍需[定期备份完整数据](#格式存储与备份)。**
 
+### 媒体目录结构
+
+主存储和备份存储使用相同的媒体子目录，第一次写入时自动创建。以下示例省略了部分封面文件。
+
+```text
+data/
+├── library.db                  主目录独有的数据库
+├── images/
+│   ├── <编号>.jpg               未分类照片
+│   └── 春游-3a8c1f20/           相册名称和相册编号前 8 位
+│       ├── <编号>.png
+│       └── <编号>.cover.jpg
+├── movies/
+│   └── <编号>.mp4               电影
+└── tv/
+    └── <编号>.mp4               电视剧分集
+```
+
+原件和封面放在同一目录，使用系统编号避免同名文件相互覆盖。网页仍显示原有标题。相册名称中的路径分隔符等特殊字符会在目录名中替换为下划线。请通过网站整理照片，避免手动改动目录名或使用符号链接。
+
+移动照片、重命名或删除相册时，两处存储中对应的原件和封面会一起移动。删除相册后，照片回到 `images/`。从媒体库删除单个文件时，备份仍保留在删除时的路径。
+
+### 整理旧版根目录中的文件
+
+沿用原来的两个挂载路径即可。旧文件仍可直接浏览和下载。若想把它们也按分类整理，先备份数据，更新代码后在项目目录执行以下命令。
+
+```sh
+docker compose build
+docker compose stop
+docker compose run --rm --no-deps home-space python -m backend.organize
+docker compose up -d
+```
+
+直接运行 Python 时，先停服，沿用相同的 `HOME_DATA` 和 `HOME_BACKUP` 环境变量，执行 `python -m backend.organize` 后再启动服务。整理只移动数据库中已登记的媒体和已有备份，不会补建缺失的备份。遇到目标文件冲突会停止，已完成的项目保留，排查后可重复执行。
+
 ### 已有部署新增备份目录
 
 如果旧版本使用 Docker 命名卷，请先看[从旧版命名卷迁移](#从旧版命名卷迁移)。已挂载宿主机主目录时，保留原 `HOME_DATA` 和其他设置，先备份并停止旧服务。更新代码，在已有 `.env` 中新增 `HOME_BACKUP=./backup`，或指定另一块硬盘上的新目录，例如 `HOME_BACKUP=/mnt/disk2/home-space`。
@@ -95,6 +130,9 @@ docker compose up -d
 docker compose run --rm --no-deps home-space sh -ec '
   test -s /data/library.db
   test -z "$(ls -A /backup)" || { echo "备份目录非空，已停止"; exit 1; }
+  for dir in images movies tv; do
+    if test -d "/data/$dir"; then cp -R "/data/$dir" /backup/; fi
+  done
   find /data -maxdepth 1 -type f ! -name "library.db*" -exec cp -t /backup -- {} +
 '
 ```
@@ -232,7 +270,7 @@ Windows PowerShell 可用 `py -3.12 -m venv .venv`，然后用 `.venv\Scripts\py
 - 上传视频前确认磁盘空间足够。单文件默认上限 20 GiB，上传中断后需重新选择文件。请只上传可信且有权共享的内容。
 - 建议定期备份到另一块磁盘。Docker 部署先执行 `docker compose stop`，完整复制宿主机的 `HOME_DATA` 目录到新的备份目录，再执行 `docker compose start`。若宿主机账户无权读取，可在停止后使用 `docker compose cp home-space:/data/. ../home-space-backup-01` 导出到新的私有目录，备份请勿提交到 Git。
 - Python 模式停止服务后复制整个数据目录。恢复完整媒体库时保证原件、封面和 `library.db` 来自同一次备份，且运行账户有读写权限。不要让两个服务实例同时写同一个目录。
-- 主目录的个别原件或封面丢失、数据库记录仍在时，停服后可从 `HOME_BACKUP` 复制同名文件回主目录。若已在网站删除记录，可重新上传备份中的原件。网站不会自动清除备份文件，请定期检查备份盘剩余容量。需要彻底清除文件时，另行检查备份目录和历史快照。
+- 主目录的个别原件或封面丢失、数据库记录仍在时，停服后可从 `HOME_BACKUP` 按相同的相对路径复制文件回主目录。若已在网站删除记录，可重新上传备份中的原件。网站不会自动清除备份文件，请定期检查备份盘剩余容量。需要彻底清除文件时，另行检查备份目录和历史快照。
 
 ## 验证
 
