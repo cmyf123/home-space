@@ -8,6 +8,14 @@
 - 照片可全屏查看，在手机上左右轻扫切换，电脑上可用方向键。选择上传文件前，可展开「支持的格式与大小」查看限制。
 - 首页插画随项目提供。品牌名和欢迎语使用 Ma Shan Zheng 字体的本地子集，许可见 [SIL OFL 1.1](frontend/static/MaShanZheng-OFL.txt)。其余文字使用系统字体。
 
+## 收藏文件夹
+
+打开「收藏」→「新建文件夹」，输入名称（例如「周末想看」）并创建。点击「全部收藏」，通过照片、电影或单集的「⋯」→「移至收藏文件夹」选择目标。其他页面也可以通过「⋯」→「收藏到文件夹」直接加入。点击文件夹可在其中搜索、排序和浏览。
+
+- 每项收藏最多放入一个文件夹。原有收藏和直接点爱心新增的收藏归入「未分类」。移回「未分类」保留收藏状态，取消收藏会同时移出文件夹。
+- 全家可以新建和整理收藏。管理员可选中文件夹后点铅笔改名或删除。删除文件夹后，内容回到「未分类」，仍然保留收藏。
+- 收藏文件夹保存在 `library.db` 中。整理收藏不会移动主存储或备份中的文件，也不改变照片所属相册。
+
 ## 家庭相册
 
 1. 打开「照片」，点「新建相册」，输入名称后点「创建」。空相册也会保留，全家都能看到。
@@ -57,9 +65,9 @@ python -m backend.admin
 
 | 操作 | 家庭成员 | 管理员 |
 | --- | --- | --- |
-| 浏览、搜索、收藏、下载 | 可以 | 可以 |
+| 浏览、搜索、收藏、创建收藏文件夹、整理收藏、下载 | 可以 | 可以 |
 | 新建相册、上传照片、电影、电视剧 | 默认允许，管理员可暂停 | 可以 |
-| 管理相册、调整照片所属相册 | 不允许 | 可以 |
+| 管理相册、调整照片所属相册、重命名或删除收藏文件夹 | 不允许 | 可以 |
 | 修改名称、从媒体库删除 | 不允许 | 可以，删除前需确认，默认保留已有备份 |
 | 显示或隐藏示例、调整上传权限 | 不允许 | 可以 |
 | 查看磁盘用量、按大小整理文件 | 不允许进入后台 | 可以 |
@@ -249,14 +257,17 @@ Windows PowerShell 可用 `py -3.12 -m venv .venv`，然后用 `.venv\Scripts\py
 
 | 接口 | 功能 |
 | --- | --- |
-| GET /api/media | 媒体列表 items、相册列表 albums（包含空相册）、共享设置和单文件大小上限 |
+| GET /api/media | 媒体列表 items、相册列表 albums、收藏文件夹 favoriteFolders、共享设置和单文件大小上限 |
+| POST /api/favorite-folders | 提交 name 新建全家共享的收藏文件夹，重名返回 409 |
+| PATCH /api/favorite-folders/{id} | 管理员提交 name 重命名文件夹 |
+| DELETE /api/favorite-folders/{id} | 管理员删除文件夹，保留收藏并清空 folder_id |
 | POST /api/albums | JSON 提交 name（1 至 60 个字符），成功返回 id 和 name。重名返回 409 |
 | PATCH /api/albums/{id} | 仅管理员可提交 name 重命名相册 |
 | DELETE /api/albums/{id} | 仅管理员可删除相册，照片的 album_id 置为 null |
 | POST /api/media?name=文件名 | 请求体为文件原始字节，需提供 Content-Length，文件名 URL 编码。照片可附带查询参数 album_id 指定已有相册。上传单集时同时传入查询参数 series（剧名）、season 和 episode（均为 1 至 9999 的整数），重复集号返回 409 |
 | GET /api/media/{id}/cover | JPEG 封面 |
 | GET /api/media/{id}/file | 原件，支持 HEAD 和单段 Range 请求 |
-| PATCH /api/media/{id} | 可更新 favorite。仅管理员可更新 title 或为已上传的照片指定 album_id（传 null 移回未分类） |
+| PATCH /api/media/{id} | 可更新 favorite，指定 folder_id 自动收藏，传 null 移回未分类。仅管理员可更新 title 或为已上传的照片指定 album_id（传 null 移回未分类） |
 | DELETE /api/media/{id} | 仅管理员可删除。默认保留备份，查询参数 `deleteBackup=true` 同时删除备份原件和封面 |
 | PATCH /api/settings | 仅管理员可更新 showSamples 或 allowUploads 布尔值 |
 | GET /api/admin/session | 检查密码是否已配置及当前管理会话状态 |

@@ -262,6 +262,46 @@ class SiteTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(list(outside.iterdir()))
         self.assertFalse(list(self.root.rglob("*.jpg")))
 
+    async def test_favorite_folders(self):
+        url = "/api/favorite-folders"
+
+        async def create(name):
+            return await self.site.post(url, json={"name": name}, headers=WRITE)
+
+        for bad in (" ", "全部收藏", "未分类", "a" * 61, 0):
+            self.assertEqual((await create(bad)).status, 400)
+        folder = await (await create(" 周末 ")).json()
+        self.assertEqual((await create("周末")).status, 409)
+        self.assertEqual((await self.catalog())["favoriteFolders"], [folder])
+        path = url + "/" + folder["id"]
+        self.assertEqual((await self.site.delete(path, headers=WRITE)).status, 403)
+        self.assertEqual((await self.site.patch(path, json={"name": "改名"}, headers=WRITE)).status, 403)
+        album = await (await self.create_album("周末")).json()
+        data = (EXAMPLES / "dog.jpg").read_bytes()
+        photo = await (await self.upload("lake.jpg", data, album_id=album["id"])).json()
+        original_paths = self.backend.app[LIB].paths(photo)
+        endpoint = "/api/media/" + photo["id"]
+        for bad in ({"folder_id": []}, {"folder_id": album["id"]}, {"folder_id": folder["id"], "favorite": False}):
+            self.assertEqual((await self.site.patch(endpoint, json=bad, headers=WRITE)).status, 400)
+        for file in (endpoint, "/api/media/sea"):
+            result = await self.site.patch(file, json={"folder_id": folder["id"]}, headers=WRITE)
+            self.assertTrue((await result.json())["favorite"])
+        await self.site.close()
+        await self.backend.close()
+        await self.start()
+        self.assertEqual(sum(i["folder_id"] == folder["id"] for i in (await self.catalog())["items"]), 2)
+        cleared = await self.site.patch("/api/media/sea", json={"favorite": False}, headers=WRITE)
+        self.assertIsNone((await cleared.json())["folder_id"])
+        await self.login()
+        self.assertEqual((await self.site.patch(path, json={"name": "改名"}, headers=WRITE)).status, 200)
+        self.assertEqual((await self.site.delete(path, headers=WRITE)).status, 204)
+        saved = self.backend.app[LIB].get(photo["id"])
+        self.assertTrue(saved["favorite"])
+        self.assertIsNone(saved["folder_id"])
+        self.assertEqual(saved["album_id"], album["id"])
+        self.assertEqual(self.backend.app[LIB].paths(saved), original_paths)
+        self.assertEqual(original_paths[0].read_bytes(), data)
+
     async def test_albums_upload_restart_and_organize(self):
         first = await self.create_album("  夏天的旅行  ")
         self.assertEqual(first.status, 201)

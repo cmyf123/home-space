@@ -44,8 +44,8 @@
   <section aria-labelledby="heading">
     <div id="albumBar" hidden>
       <div class="album-top">
-        <h2>家庭相册<img src="/static/sprig.svg" alt="" width="27"></h2>
-        <button id="newAlbum" class="add-album"><i data-icon="plus"></i>新建相册</button>
+        <h2><span id="collectionTitle">家庭相册</span><img src="/static/sprig.svg" alt="" width="27"></h2>
+        <button id="newAlbum" class="add-album"><i data-icon="plus"></i><span id="newCollectionLabel">新建相册</span></button>
       </div>
       <div id="albumList" role="group" aria-label="按相册查看照片"></div>
     </div>
@@ -82,6 +82,7 @@
 </main>
 
 <div id="menu" popover="auto">
+  <button id="moveFavorite" hidden><i data-icon="folder"></i>移至收藏文件夹</button>
   <button id="movePhoto" hidden><i data-icon="album"></i>更改相册</button>
   <button id="rename" hidden><i data-icon="edit"></i>重命名</button>
   <a id="save"><i data-icon="download"></i>下载原件</a>

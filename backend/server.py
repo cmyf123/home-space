@@ -116,6 +116,39 @@ def can_upload(request):
     return request.app[ADMIN].authorized(request) or request.app[LIB].settings()["allowUploads"]
 
 
+@routes.post("/api/favorite-folders")
+@routes.patch("/api/favorite-folders/{key}")
+@routes.delete("/api/favorite-folders/{key}")
+async def favorite_folder(request):
+    key = request.match_info.get("key")
+    db = request.app[LIB].db
+    if key and not request.app[ADMIN].authorized(request):
+        return error("仅管理员可重命名或删除收藏文件夹", 403)
+    if request.method == "DELETE":
+        with db:
+            if not db.execute("DELETE FROM favorite_folders WHERE id=?", (key,)).rowcount:
+                return error("收藏文件夹已被移除", 404)
+        return web.Response(status=204)
+
+    name = (await fields(request)).get("name")
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60 or not name.isprintable():
+        return error("请输入 1 至 60 个字符的文件夹名称")
+    name = name.strip()
+    if name in ("全部收藏", "未分类"):
+        return error("请换一个文件夹名称")
+    folder_id = key or uuid.uuid4().hex
+    try:
+        with db:
+            if key:
+                if not db.execute("UPDATE favorite_folders SET name=? WHERE id=?", (name, key)).rowcount:
+                    return error("收藏文件夹已被移除", 404)
+            else:
+                db.execute("INSERT INTO favorite_folders(id,name) VALUES (?,?)", (folder_id, name))
+    except sqlite3.IntegrityError:
+        return error("已有同名收藏文件夹，请换一个名称", 409)
+    return web.json_response({"id": folder_id, "name": name}, status=200 if key else 201)
+
+
 @routes.post("/api/albums")
 @routes.patch("/api/albums/{key}")
 async def save_album(request):
@@ -246,7 +279,7 @@ async def edit(request):
         return error("仅管理员可重命名", 403)
     if "album_id" in data and not request.app[ADMIN].authorized(request):
         return error("仅管理员可更改照片所属相册", 403)
-    if not data or data.keys() - {"title", "favorite", "album_id"}:
+    if not data or data.keys() - {"title", "favorite", "album_id", "folder_id"}:
         return error("请指定名称、相册或收藏状态")
     row = item(request)
     lib = request.app[LIB]
@@ -260,11 +293,21 @@ async def edit(request):
     liked = data.get("favorite", bool(row["favorite"]))
     if not isinstance(title, str) or not clean_title(title) or not isinstance(liked, bool):
         return error("名称或收藏状态无效")
+    folder_id = data.get("folder_id", row["folder_id"])
+    if "folder_id" in data and folder_id is not None:
+        if not isinstance(folder_id, str) or not lib.db.execute(
+                "SELECT 1 FROM favorite_folders WHERE id=?", (folder_id,)).fetchone():
+            return error("收藏文件夹不存在，请重新选择")
+        if data.get("favorite") is False:
+            return error("取消收藏时不能指定文件夹")
+        liked = True
+    if not liked:
+        folder_id = None
     with request.app[STORAGE].moves() as move, lib.db:
         if row["album_id"] != album_id:
             lib.organize(row, lib.directory(row["ext"], album_id), move)
-        lib.db.execute("UPDATE media SET title=?, favorite=?, album_id=? WHERE id=?",
-                       (clean_title(title), liked, album_id, row["id"]))
+        lib.db.execute("UPDATE media SET title=?, favorite=?, album_id=?, folder_id=? WHERE id=?",
+                       (clean_title(title), liked, album_id, folder_id, row["id"]))
     return web.json_response(dict(lib.get(row["id"])))
 
 

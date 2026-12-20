@@ -193,6 +193,40 @@ def exercise_albums(page, samples):
     expect(page.locator(".card")).to_have_count(5)
 
 
+def exercise_favorite_folders(page):
+    page.set_viewport_size({"width": 320, "height": 760})
+    page.get_by_role("button", name="新建文件夹").click()
+    page.fill("#albumName", "周末想看")
+    page.click("#saveAlbum")
+    expect(page.locator("#heading")).to_have_text("周末想看")
+    expect(page.locator(".card")).to_have_count(0)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.click("#empty button")
+    page.click(".more")
+    page.click("#moveFavorite")
+    page.select_option("#moveTo", label="周末想看")
+    page.click("#confirm")
+    folder = page.locator(".album").filter(has_text="周末想看")
+    expect(folder.locator("small")).to_have_text("1 项")
+    page.reload()
+    page.click('nav [data-tab="heart"]')
+    folder.click()
+    expect(page.locator(".title")).to_have_text("lake")
+    page.fill("#search", "不匹配")
+    expect(page.locator(".card")).to_have_count(0)
+    page.fill("#search", "")
+    page.click("#editAlbum")
+    page.fill("#albumName", "周末精选")
+    page.click("#saveAlbum")
+    expect(page.locator("#heading")).to_have_text("周末精选")
+    page.click("#editAlbum")
+    page.click("#deleteAlbum")
+    page.click("#saveAlbum")
+    expect(page.locator("#albumList")).to_be_hidden()
+    expect(page.locator(".title")).to_have_text("lake")
+    page.set_viewport_size({"width": 1280, "height": 820})
+
+
 def exercise(page, password):
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
@@ -242,6 +276,7 @@ def exercise(page, password):
     expect(page.locator("#like")).to_have_attribute("aria-pressed", "true")
     page.keyboard.press("Escape")
     page.click('nav [data-tab="heart"]')
+    exercise_favorite_folders(page)
     expect(cards).to_have_count(1)
     page.click(".more")
     page.click("#rename")

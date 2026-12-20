@@ -35,6 +35,9 @@ class Library:
             CREATE TABLE IF NOT EXISTS albums (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE
             );
+            CREATE TABLE IF NOT EXISTS favorite_folders (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE
+            );
             CREATE TABLE IF NOT EXISTS media (
                 id TEXT PRIMARY KEY, title TEXT NOT NULL, ext TEXT NOT NULL,
                 created TEXT NOT NULL, size INTEGER NOT NULL, duration REAL,
@@ -49,6 +52,7 @@ class Library:
             columns = {row["name"] for row in self.db.execute("PRAGMA table_info(media)")}
             for name, kind in (("filename", "TEXT"), ("series", "TEXT"),
                                ("season", "INTEGER"), ("episode", "INTEGER"),
+                               ("folder_id", "TEXT REFERENCES favorite_folders(id) ON DELETE SET NULL"),
                                ("album_id", "TEXT REFERENCES albums(id) ON DELETE SET NULL")):
                 if name not in columns:
                     self.db.execute(f"ALTER TABLE media ADD COLUMN {name} {kind}")
@@ -73,7 +77,9 @@ class Library:
         rows = self.db.execute("SELECT * FROM media WHERE sample <= ? ORDER BY sample, created DESC",
                                (options["showSamples"],))
         albums = self.db.execute("SELECT id, name FROM albums ORDER BY rowid DESC")
-        return {**options, "items": [dict(row) for row in rows], "albums": [dict(row) for row in albums]}
+        folders = self.db.execute("SELECT id, name FROM favorite_folders ORDER BY rowid DESC")
+        return {**options, "items": [dict(row) for row in rows], "albums": [dict(row) for row in albums],
+                "favoriteFolders": [dict(row) for row in folders]}
 
     def has_album(self, album_id):
         return self.db.execute("SELECT 1 FROM albums WHERE id=?", (album_id,)).fetchone() is not None
