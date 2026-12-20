@@ -163,7 +163,7 @@ async function upload() {
       await send(file, progress, status, metadata);
       if (photo) photoCount++;
       progress.value = 1;
-      status.textContent = '上传成功';
+      status.textContent = '上传成功 · 已保存两份';
       success++;
     } catch (error) {
       status.textContent = error.message;
@@ -189,7 +189,7 @@ function send(file, progress, status, metadata) {
     xhr.responseType = 'json';
     xhr.upload.onprogress = event => {
       progress.value = event.loaded / file.size;
-      status.textContent = progress.value === 1 ? '正在生成封面…' : Math.floor(100 * progress.value) + '%';
+      status.textContent = progress.value === 1 ? '正在生成封面并完成双份保存…' : Math.floor(100 * progress.value) + '%';
     };
     xhr.onload = () => {
       if (xhr.status === 201) resolve();

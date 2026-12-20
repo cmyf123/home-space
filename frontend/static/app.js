@@ -311,7 +311,7 @@ function manage(action) {
   $('moveTo').hidden = !moving;
   if (moving) fillAlbumSelect($('moveTo'), library.albums, active.album_id);
   $('warning').hidden = !removing;
-  $('warning').textContent = '确定删除「' + active.title + '」吗？所有家庭成员都将无法访问，删除后不可恢复。';
+  $('warning').textContent = '确定从家庭媒体库删除「' + active.title + '」吗？网站无法撤销，已有备份会保留。';
   $('newName').value = active.title;
   $('manage').showModal();
   if (!removing && !moving) $('newName').select();

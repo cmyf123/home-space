@@ -18,7 +18,7 @@
 
 管理员登录后，回到「照片」页，点击已上传照片的「⋯」→「更改相册」即可整理旧照片。选中相册后点名称旁的铅笔可改名或删除相册。**删除相册会将照片移回「未分类」，保留原件和收藏。** 暂停家庭上传时，普通成员仍可查看相册，不能新建相册或上传照片。
 
-升级前请备份数据。已使用宿主机目录挂载的 Docker 部署，保留原有 `.env` 和数据目录，更新代码后执行 `docker compose up -d --build`。启动时自动更新 `library.db`，相册名称和归属都保存在数据库中，无需移动原件或更改挂载。使用旧版命名卷的部署请先[迁移数据](#从旧版命名卷迁移)。
+升级前请备份数据。已使用宿主机目录挂载的 Docker 部署请先[配置备份目录](#已有部署新增备份目录)，旧版命名卷请先[迁移数据](#从旧版命名卷迁移)。启动时自动更新 `library.db`，相册名称和归属都保存在数据库中。
 
 ## 搜索电影与上传电视剧
 
@@ -54,17 +54,50 @@ python -m backend.admin
 | 浏览、搜索、收藏、下载 | 可以 | 可以 |
 | 新建相册、上传照片、电影、电视剧 | 默认允许，管理员可暂停 | 可以 |
 | 管理相册、调整照片所属相册 | 不允许 | 可以 |
-| 修改名称、永久删除 | 不允许 | 可以，删除前需确认 |
+| 修改名称、从媒体库删除 | 不允许 | 可以，删除前需确认，已有备份保留 |
 | 显示或隐藏示例、调整上传权限 | 不允许 | 可以 |
 | 查看磁盘用量、按大小整理文件 | 不允许进入后台 | 可以 |
 
-后台列出可见媒体，电视剧按单集管理。点击文件名可预览。磁盘进度条显示数据目录所在磁盘的总使用情况，家庭原件大小只统计上传的原始文件，不包括封面、数据库和示例。暂停上传只影响新请求，已开始的上传可继续。共享设置变更后其他设备刷新即可看到。
+后台列出可见媒体，电视剧按单集管理。点击文件名可预览。存储空间面板显示主存储和备份存储的路径、所在磁盘用量和可用空间。两个目录位于同一分区时，两行显示的是同一份剩余空间。家庭原件大小只统计媒体库中上传的原始文件，不包括备份、封面、数据库和示例。暂停上传只影响新请求，已开始的上传可继续。共享设置变更后其他设备刷新即可看到。
 
 升级时保留原数据目录或按下方说明迁移旧卷。未设置管理员密码前，重命名、删除与修改共享设置均不可用。管理员密码不能代替网站的访问密码，请只在可信内网使用，推荐通过 HTTPS 访问。
 
 ## 方式一 · 用 Docker Compose 部署到家里的电脑或 NAS
 
-**已有旧版数据请先看[从旧版命名卷迁移](#从旧版命名卷迁移)，不要直接启动新版。** 新版将宿主机的 `HOME_DATA` 目录绑定到容器内的 `/data`。默认使用 `compose.yaml` 同级的 `./data`。照片、视频、封面、`library.db` 和本地设置的管理员密码哈希都在这个目录内。切换目录不会自动复制数据。
+两个存储位置都在宿主机的 `.env` 中填写。建议把目录放在**两块独立硬盘**上，同一块硬盘的两个目录无法防止整盘损坏。更改路径后要重新创建容器，管理后台只显示路径和状态。
+
+| 配置 | 默认宿主机目录 | 容器内目录 | 保存内容 |
+| --- | --- | --- | --- |
+| `HOME_DATA` | `./data` | `/data` | 原件、封面、`library.db`（含相册、收藏、剧集信息和本地管理员密码哈希） |
+| `HOME_BACKUP` | `./backup` | `/backup` | 新上传的原件和封面，与主目录中的文件同名 |
+
+新上传的每张照片、每部电影、每一集电视剧都会分块写入两个目录。只有两份原件和封面都保存成功后，文件才出现在媒体库中。任一目录不可写、空间不足或发生写入错误时，上传会失败，系统会尝试清理本次产生的文件。排除故障后请重新上传。网站删除文件时保留备份。**双份保存不包括数据库，仍需[定期备份完整数据](#格式存储与备份)。**
+
+### 已有部署新增备份目录
+
+如果旧版本使用 Docker 命名卷，请先看[从旧版命名卷迁移](#从旧版命名卷迁移)。已挂载宿主机主目录时，保留原 `HOME_DATA` 和其他设置，先备份并停止旧服务。更新代码，在已有 `.env` 中新增 `HOME_BACKUP=./backup`，或指定另一块硬盘上的新目录，例如 `HOME_BACKUP=/mnt/disk2/home-space`。
+
+下例用于新建空备份目录。自定义路径时请同步替换 `mkdir` 的参数。先确认目标硬盘已挂载。已有可写备份目录可跳过建目录和改权限。
+
+```sh
+mkdir -m 750 ./backup
+docker compose build
+docker compose run --rm --no-deps --user 0 home-space sh -ec '
+  test -z "$(ls -A /backup)" || { echo "备份目录非空，已停止"; exit 1; }
+  chown homeapp /backup
+'
+docker compose up -d
+```
+
+**旧文件不会自动补拷。** 若要同步旧原件和封面，可在服务停止、备份目录为空时、执行上面的 `docker compose up -d` 之前运行以下命令。请确认主目录只用于本项目，并预留足够的存储空间。
+
+```sh
+docker compose run --rm --no-deps home-space sh -ec '
+  test -s /data/library.db
+  test -z "$(ls -A /backup)" || { echo "备份目录非空，已停止"; exit 1; }
+  find /data -maxdepth 1 -type f ! -name "library.db*" -exec cp -t /backup -- {} +
+'
+```
 
 ### 首次部署
 
@@ -75,23 +108,26 @@ python -m backend.admin
    HOME_HOST=192.168.1.20
    HOME_PORT=3000
    HOME_DATA=./data
+   HOME_BACKUP=./backup
    HOME_MAX_MB=20480
    ```
 
-   要存到其他硬盘，可改为 `HOME_DATA=/mnt/storage/home-space`，下方建目录的路径也要同步修改。建议选本机支持 SQLite 文件锁的专用目录，且放在源码目录之外或使用已被 Git 忽略的 `./data`。不要挂载整个硬盘、项目根目录或网站静态资源目录。目录不存在时 Compose 会拒绝启动，以免因路径错误创建空库。
+   相对路径以 `compose.yaml` 所在目录为准。也可以填写绝对路径，如 `HOME_DATA=/mnt/disk1/home-space` 和 `HOME_BACKUP=/mnt/disk2/home-space`，下方建目录的路径也要同步修改。两个目录必须分开，不能指向同一个目录或相互包含。主目录需要支持 SQLite 文件锁。请使用默认的 Git 忽略目录或源码目录外的专用目录。不要挂载整个硬盘、项目根目录或网站静态资源目录。宿主机目录不存在时 Compose 会拒绝启动。
 
 3. **仅对新的空目录**执行下列命令。容器以 `homeapp`（UID 10001）运行。一次性权限设置只改变空目录的所有者，不递归修改文件。已有可写数据目录请跳过建目录和改权限，仅执行构建。
 
    ```sh
-   mkdir -m 750 ./data
+   mkdir -m 750 ./data ./backup
    docker compose build
    docker compose run --rm --no-deps --user 0 home-space sh -ec '
-     test -z "$(ls -A /data)" || { echo "目录非空，已停止"; exit 1; }
-     chown homeapp /data
+     for dir in /data /backup; do
+       test -z "$(ls -A "$dir")" || { echo "目录非空，已停止"; exit 1; }
+       chown homeapp "$dir"
+     done
    '
    ```
 
-   模式 `750` 允许目录所属组读取和进入，请确保该组可信。Rootless Docker 会映射 UID，宿主机看到的所有者可能不是 10001。若 NAS 使用 ACL 或不支持 `chown`，请在存储管理界面给容器映射后的用户授予读写权限。可运行 `docker compose run --rm --no-deps home-space sh -ec 'test -r /data && test -w /data && test -x /data'` 检查，不要使用 `chmod 777`。
+   模式 `750` 允许目录所属组读取和进入，请确保该组可信。Rootless Docker 会映射 UID，宿主机看到的所有者可能不是 10001。若 NAS 使用 ACL 或不支持 `chown`，请在存储管理界面给容器映射后的用户授予两个目录的读写权限。可运行 `docker compose run --rm --no-deps home-space sh -ec 'for d in /data /backup; do test -r "$d"; test -w "$d"; test -x "$d"; done'` 检查，不要使用 `chmod 777`。
 
 4. 启动后在同一局域网访问网站，例如 `http://192.168.1.20:3000`。如启用家庭密码，用户名为 `home`。管理员密码见[管理后台](#管理后台)。
 
@@ -156,9 +192,10 @@ Windows PowerShell 可用 `py -3.12 -m venv .venv`，然后用 `.venv\Scripts\py
 | HOME_ADMIN_PASSWORD | 空 | 可选管理员密码，优先于命令行设置的密码 |
 | HOME_MAX_MB | 20480 | 单个文件上限，单位 MiB |
 | HOME_DATA | 项目下的 data 目录 | 原件、封面和 SQLite 数据库目录，建议用绝对路径 |
+| HOME_BACKUP | 项目下的 backup 目录 | 备份新上传的原件和封面，建议指定另一块硬盘的绝对路径 |
 | API_PORT | 8765 | 仅在本机监听的 API 端口 |
 
-Docker 模式下 `HOME_HOST` 和 `HOME_PORT` 控制宿主机的发布地址和端口，`HOME_DATA` 指定宿主机路径，容器内统一使用 `/data`。
+直接运行 Python 时，可先设置 `export HOME_DATA=/mnt/disk1/home-space` 和 `export HOME_BACKUP=/mnt/disk2/home-space`。未设置 `HOME_BACKUP` 时，如果主目录名为 `data`，使用同级的 `backup`，否则使用同级的 `主目录名-backup`。Python 启动时会创建缺失的目录，请先核实磁盘挂载。运行中目录丢失或被替换时，上传会失败，请确认挂载和原始数据后再重启。
 
 ## 前后端分离
 
@@ -176,7 +213,7 @@ Docker 模式下 `HOME_HOST` 和 `HOME_PORT` 控制宿主机的发布地址和�
 | GET /api/media/{id}/cover | JPEG 封面 |
 | GET /api/media/{id}/file | 原件，支持 HEAD 和单段 Range 请求 |
 | PATCH /api/media/{id} | 可更新 favorite。仅管理员可更新 title 或为已上传的照片指定 album_id（传 null 移回未分类） |
-| DELETE /api/media/{id} | 仅管理员可永久删除媒体 |
+| DELETE /api/media/{id} | 仅管理员可从主目录和媒体库删除媒体，保留备份 |
 | PATCH /api/settings | 仅管理员可更新 showSamples 或 allowUploads 布尔值 |
 | GET /api/admin/session | 检查密码是否已配置及当前管理会话状态 |
 | POST /api/admin/login | JSON 提交 password，成功后使用 HttpOnly 会话 Cookie |
@@ -194,7 +231,8 @@ Docker 模式下 `HOME_HOST` 和 `HOME_PORT` 控制宿主机的发布地址和�
   ```
 - 上传视频前确认磁盘空间足够。单文件默认上限 20 GiB，上传中断后需重新选择文件。请只上传可信且有权共享的内容。
 - 建议定期备份到另一块磁盘。Docker 部署先执行 `docker compose stop`，完整复制宿主机的 `HOME_DATA` 目录到新的备份目录，再执行 `docker compose start`。若宿主机账户无权读取，可在停止后使用 `docker compose cp home-space:/data/. ../home-space-backup-01` 导出到新的私有目录，备份请勿提交到 Git。
-- Python 模式停止服务后复制整个数据目录。恢复时保证原件、封面和 `library.db` 来自同一次备份，且运行账户有读写权限。不要让两个服务实例同时写同一个目录。删除操作没有回收站。
+- Python 模式停止服务后复制整个数据目录。恢复完整媒体库时保证原件、封面和 `library.db` 来自同一次备份，且运行账户有读写权限。不要让两个服务实例同时写同一个目录。
+- 主目录的个别原件或封面丢失、数据库记录仍在时，停服后可从 `HOME_BACKUP` 复制同名文件回主目录。若已在网站删除记录，可重新上传备份中的原件。网站不会自动清除备份文件，请定期检查备份盘剩余容量。需要彻底清除文件时，另行检查备份目录和历史快照。
 
 ## 验证
 

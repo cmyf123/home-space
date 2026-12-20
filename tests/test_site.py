@@ -1,4 +1,5 @@
 import asyncio
+import errno
 import io
 import os
 import secrets
@@ -27,12 +28,13 @@ class SiteTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
+        self.root = Path(folder.name) / "data"
+        self.backup = Path(folder.name) / "另一块硬盘" / "备份 文件"
         self.password = secrets.token_urlsafe(20)
         await self.start()
 
     async def start(self, password=""):
-        with patch.dict(os.environ, HOME_ADMIN_PASSWORD=self.password):
+        with patch.dict(os.environ, HOME_ADMIN_PASSWORD=self.password, HOME_BACKUP=str(self.backup)):
             self.backend = TestServer(api(self.root))
         await self.backend.start_server()
         self.addAsyncCleanup(self.backend.close)
@@ -95,6 +97,76 @@ class SiteTests(unittest.IsolatedAsyncioTestCase):
 
     async def create_album(self, name):
         return await self.site.post("/api/albums", json={"name": name}, headers=WRITE)
+
+    async def test_two_copies_for_photos_movies_and_episodes(self):
+        album = await (await self.create_album("夏天")).json()
+        for filename, params in (("dog.jpg", {"album_id": album["id"]}),
+                                 ("sea.mp4", {}),
+                                 ("cake.mp4", {"series": "假日", "season": 1, "episode": 1})):
+            original = (EXAMPLES / filename).read_bytes()
+            result = await self.upload(filename, original, **params)
+            self.assertEqual(result.status, 201)
+            item = await result.json()
+            key = item["id"]
+            for suffix in (item["ext"], ".cover.jpg"):
+                primary = self.root / (key + suffix)
+                copy = self.backup / (key + suffix)
+                self.assertFalse(primary.samefile(copy))
+                self.assertEqual(copy.read_bytes(), primary.read_bytes())
+                if suffix == item["ext"]:
+                    self.assertEqual(copy.read_bytes(), original)
+        self.assertEqual(len(list(self.backup.iterdir())), 6)
+        self.assertNotIn("backupDisk", await self.catalog())
+        await self.login()
+        overview = await (await self.site.get("/api/admin/overview")).json()
+        self.assertTrue(overview["disk"]["writable"])
+        self.assertTrue(overview["backupDisk"]["writable"])
+        self.assertGreater(overview["backupDisk"]["total"], 0)
+        self.assertEqual((await self.site.delete("/api/media/" + key, headers=WRITE)).status, 204)
+        self.assertFalse((self.root / (key + ".mp4")).exists())
+        self.assertEqual((self.backup / (key + ".mp4")).read_bytes(), original)
+
+    async def test_unavailable_backup_does_not_publish_upload(self):
+        await self.login()
+        before = await self.catalog()
+        data = (EXAMPLES / "lake.jpg").read_bytes()
+        offline = self.backup.with_name("offline")
+        self.backup.rename(offline)
+        result = await self.upload("lake.jpg", data)
+        self.assertEqual(result.status, 503)
+        self.assertFalse(self.backup.exists())
+        self.backup.mkdir()
+        self.assertEqual((await self.upload("lake.jpg", data)).status, 503)
+        overview = await (await self.site.get("/api/admin/overview")).json()
+        self.assertFalse(overview["backupDisk"]["writable"])
+        self.assertEqual(await self.catalog(), before)
+        self.assertFalse(any(self.root.glob("*.jpg")))
+        self.assertFalse(list(self.backup.iterdir()))
+        self.backup.rmdir()
+        offline.rename(self.backup)
+        self.assertEqual((await self.upload("lake.jpg", data)).status, 201)
+
+    async def test_storage_failures_clean_up_both_directories(self):
+        before = await self.catalog()
+        data = (EXAMPLES / "dog.jpg").read_bytes()
+        for target, failure, status in (
+            ("backend.storage.sync", OSError(errno.ENOSPC, "full"), 507),
+            ("backend.storage.shutil.copyfileobj", PermissionError("read-only"), 503),
+            ("backend.library.Library.insert", sqlite3.OperationalError("busy"), 503),
+        ):
+            with self.subTest(target=target), patch(target, side_effect=failure):
+                response = await self.upload("dog.jpg", data)
+                self.assertEqual(response.status, status)
+                self.assertEqual(await self.catalog(), before)
+                self.assertEqual([p.name for p in self.root.iterdir()], ["library.db"])
+                self.assertFalse(list(self.backup.iterdir()))
+
+    async def test_storage_directories_must_be_distinct(self):
+        alias = self.root.with_name("alias")
+        alias.symlink_to(self.root, target_is_directory=True)
+        for backup in (self.root, alias, self.root / "subdir", self.root.parent):
+            with self.assertRaisesRegex(ValueError, "HOME_BACKUP"):
+                api(self.root, backup)
 
     async def test_albums_upload_restart_and_organize(self):
         first = await self.create_album("  夏天的旅行  ")
@@ -184,6 +256,7 @@ class SiteTests(unittest.IsolatedAsyncioTestCase):
             result = await self.upload("lake.jpg", (EXAMPLES / "lake.jpg").read_bytes(), album_id=album["id"])
         self.assertEqual(result.status, 409)
         self.assertFalse(any(self.root.glob("*.jpg")))
+        self.assertFalse(list(self.backup.iterdir()))
         self.assertTrue(all(item["sample"] for item in (await self.catalog())["items"]))
 
     async def test_photo_shared_edits_restart_and_delete(self):
@@ -273,6 +346,7 @@ class SiteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.upload("empty.jpg", b"")).status, 400)
         self.assertEqual(await self.catalog(), before)
         self.assertEqual([p.name for p in self.root.iterdir()], ["library.db"])
+        self.assertFalse(list(self.backup.iterdir()))
 
     async def test_access(self):
         self.assertEqual((await self.site.delete("/api/media/cake")).status, 403)

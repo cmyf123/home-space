@@ -1,8 +1,8 @@
 """Local HTTP media API. Run with python -m backend.server."""
 import asyncio
 import errno
+import logging
 import os
-import shutil
 import sqlite3
 import uuid
 from datetime import datetime, timezone
@@ -13,9 +13,11 @@ from aiohttp import web
 from .admin import DATA, AdminAccess
 from .library import Library
 from .media import MOVIES, PHOTOS, InvalidMedia, movie_cover, photo_cover
+from .storage import Storage, Upload
 
 ADMIN = web.AppKey("admin", AdminAccess)
 LIB = web.AppKey("library", Library)
+STORAGE = web.AppKey("storage", Storage)
 SLOTS = web.AppKey("slots", asyncio.Semaphore)
 MAX_SIZE = web.AppKey("max_size", int)
 routes = web.RouteTableDef()
@@ -87,8 +89,8 @@ async def overview(request):
     if not request.app[ADMIN].authorized(request):
         return error("请先登录管理后台", 403)
     lib = request.app[LIB]
-    disk = await asyncio.to_thread(shutil.disk_usage, lib.root)
-    return web.json_response({**lib.items(), "disk": disk._asdict(), "maxSize": request.app[MAX_SIZE],
+    disks = await asyncio.to_thread(request.app[STORAGE].overview)
+    return web.json_response({**lib.items(), **disks, "maxSize": request.app[MAX_SIZE],
                               "expiresIn": request.app[ADMIN].remaining(request)},
                              headers={"Cache-Control": "no-store"})
 
@@ -193,21 +195,21 @@ async def upload(request):
 
     key = uuid.uuid4().hex
     original, cover = lib.paths({"id": key, "sample": False, "ext": ext})
+    files = Upload(request.app[STORAGE], original, cover)
     async with request.app[SLOTS]:
-        # A file becomes visible only after both the original and cover are ready.
+        # Only publish the library entry after both copies have been written.
         committed = False
         try:
-            with original.open("xb") as out:
-                async for chunk in request.content.iter_chunked(512 * 1024):
-                    await asyncio.to_thread(out.write, chunk)
-            size = original.stat().st_size
+            size = await files.receive(request.content)
             if size != request.content_length:
                 return error("上传中断，请重试")
+            files.create(cover).close()
             duration = None
             if ext in PHOTOS:
                 await asyncio.to_thread(photo_cover, original, cover, PHOTOS[ext])
             else:
                 duration = await asyncio.to_thread(movie_cover, original, cover, ext)
+            await asyncio.to_thread(files.mirror_cover, size)
             # The library may have changed while we received the file and generated its cover.
             if album_id and not lib.has_album(album_id):
                 return error("相册已被移除，请重新选择", 409)
@@ -216,10 +218,14 @@ async def upload(request):
             lib.insert(key, title, ext, datetime.now(timezone.utc).isoformat(), size, duration,
                        name.name, series, season, episode, album_id)
             committed = True
+        except (OSError, sqlite3.OperationalError) as exc:
+            logging.warning("双份保存失败 %s: %s", key, exc)
+            if getattr(exc, "errno", None) in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
+                return error("主存储或备份空间不足，上传失败", 507)
+            return error("无法完成双份保存，请检查主存储和备份目录", 503)
         finally:
             if not committed:
-                original.unlink(missing_ok=True)
-                cover.unlink(missing_ok=True)
+                files.rollback()
     return web.json_response(dict(lib.get(key)), status=201)
 
 
@@ -271,9 +277,12 @@ async def serve(request):
     return response
 
 
-def create_app(root=None):
+def create_app(root=None, backup=None):
     app = web.Application(middlewares=[guard], client_max_size=16384)
-    app[LIB] = Library(Path(root or os.getenv("HOME_DATA", DATA)))
+    root = Path(root or os.getenv("HOME_DATA") or DATA).resolve()
+    backup = backup or os.getenv("HOME_BACKUP") or root.with_name("backup" if root.name == "data" else root.name + "-backup")
+    app[STORAGE] = Storage(root, Path(backup))
+    app[LIB] = Library(root)
     app[ADMIN] = AdminAccess(app[LIB].db)
     app[SLOTS] = asyncio.Semaphore(2)
     app[MAX_SIZE] = int(os.getenv("HOME_MAX_MB", "20480")) * 1024 * 1024

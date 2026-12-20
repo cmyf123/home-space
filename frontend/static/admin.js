@@ -78,13 +78,30 @@ $('logout').onclick = async () => {
   } catch (error) { notice('退出失败，请检查网络后重试'); }
 };
 
+function showDisk(id, disk) {
+  $(id + 'Path').textContent = disk.path;
+  $(id + 'Text').textContent = disk.writable
+    ? '可用 ' + bytes(disk.free) + ' / 总计 ' + bytes(disk.total)
+    : disk.free === 0 ? '空间不足' : '目录不可用或无写入权限';
+  $(id + 'Text').classList.toggle('danger', !disk.writable);
+  $(id).hidden = !disk.total;
+  if (disk.total) {
+    $(id).max = disk.total;
+    $(id).value = disk.used;
+  }
+}
+
 async function load() {
   library = await api('/api/admin/overview');
-  const {items, disk} = library;
+  const {items, disk, backupDisk} = library;
   const uploads = items.filter(item => !item.sample);
-  $('diskText').textContent = '可用 ' + bytes(disk.free) + ' / 总计 ' + bytes(disk.total);
-  $('disk').max = disk.total;
-  $('disk').value = disk.used;
+  showDisk('disk', disk);
+  showDisk('backupDisk', backupDisk);
+  const ready = disk.writable && backupDisk.writable;
+  $('backupStatus').classList.toggle('danger', !ready);
+  $('backupStatus').textContent = ready
+    ? '新上传的原件和封面会保存两份。从网站删除时保留备份。相册和收藏等信息请另行备份数据库。'
+    : '暂时无法双份保存。请检查两个目录的挂载、权限和剩余空间后再上传。';
   $('storage').textContent = '家庭原件 ' + uploads.length + ' 个 · ' +
     bytes(uploads.reduce((sum, item) => sum + item.size, 0)) + '，单文件上限 ' + bytes(library.maxSize);
   $('allowUploads').checked = library.allowUploads;
@@ -185,7 +202,7 @@ function manage(item, removing) {
   $('apply').textContent = removing ? '确认删除' : '保存';
   $('apply').classList.toggle('red', removing);
   $('prompt').hidden = !removing;
-  $('prompt').textContent = '将为所有家庭成员永久删除「' + title(item) + '」。此操作无法撤销。';
+  $('prompt').textContent = '确定从家庭媒体库删除「' + title(item) + '」吗？网站无法撤销，已有备份会保留。';
   $('title').hidden = $('title').disabled = removing;
   $('title').value = item.title;
   $('edit').showModal();

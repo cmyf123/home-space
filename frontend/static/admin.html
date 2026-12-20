@@ -47,14 +47,19 @@
     <div class="overview">
       <section class="panel space">
         <h2><i data-icon="drive"></i>存储空间</h2>
-        <p id="diskText"></p>
-        <progress id="disk" aria-label="磁盘空间使用率"></progress>
+        <div class="disk-row"><strong>主存储</strong><span id="diskText"></span></div>
+        <p class="disk-path" id="diskPath"></p>
+        <progress id="disk" aria-label="主存储磁盘使用率"></progress>
+        <div class="disk-row"><strong>备份存储</strong><span id="backupDiskText"></span></div>
+        <p class="disk-path" id="backupDiskPath"></p>
+        <progress id="backupDisk" aria-label="备份磁盘使用率"></progress>
         <p class="hint" id="storage"></p>
       </section>
       <section class="panel prefs">
         <h2><i data-icon="shield"></i>家庭共享</h2>
         <label class="toggle">允许家庭成员上传<input type="checkbox" id="allowUploads" role="switch"></label>
         <label class="toggle">显示示例照片与短片<input type="checkbox" id="showSamples" role="switch"></label>
+        <p class="hint" id="backupStatus"></p>
       </section>
     </div>
     <section class="panel files">

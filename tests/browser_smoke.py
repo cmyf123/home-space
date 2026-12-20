@@ -96,6 +96,9 @@ def exercise_admin(page, password):
     page.click("#login button")
     expect(page.locator("#loginError")).to_have_text("管理员密码不正确")
     login(page, password)
+    expect(page.locator("#diskPath")).not_to_be_empty()
+    expect(page.locator("#backupDiskPath")).not_to_be_empty()
+    expect(page.locator("#backupStatus")).to_contain_text("保存两份")
     expect(page.locator("#count")).to_have_text("12")
     page.select_option("#type", "movie")
     expect(page.locator("#count")).to_have_text("3")
@@ -300,7 +303,8 @@ def exercise(page, password):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as data:
-        env = dict(os.environ, HOME_DATA=data, HOME_PASSWORD="", HOME_HOST="127.0.0.1",
+        env = dict(os.environ, HOME_DATA=str(Path(data) / "data"), HOME_BACKUP=str(Path(data) / "backup"),
+                   HOME_PASSWORD="", HOME_HOST="127.0.0.1",
                    HOME_PORT="13001", API_PORT="13002", HOME_ADMIN_PASSWORD=secrets.token_urlsafe(20))
         process = subprocess.Popen([sys.executable, "run.py"], cwd=ROOT, env=env)
         try:
@@ -317,6 +321,10 @@ if __name__ == "__main__":
             with sync_playwright() as p:
                 browser = p.chromium.launch(executable_path=shutil.which("chromium"))
                 exercise(browser.new_page(has_touch=True), env["HOME_ADMIN_PASSWORD"])
+                originals = [p for p in Path(env["HOME_DATA"]).iterdir() if p.name != "library.db"]
+                assert originals
+                for original in originals:
+                    assert (Path(env["HOME_BACKUP"]) / original.name).read_bytes() == original.read_bytes()
                 browser.close()
         finally:
             process.terminate()
