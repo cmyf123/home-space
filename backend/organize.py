@@ -7,7 +7,7 @@ from .storage import Storage
 
 def organize(lib, storage):
     count = 0
-    for row in lib.db.execute("SELECT * FROM media WHERE sample=0"):
+    for row in lib.db.execute("SELECT * FROM media WHERE sample=0 AND is_file=0"):
         destination = lib.directory(row["ext"], row["album_id"], row["series"])
         with storage.moves() as move:
             for name in lib.filenames(row):

@@ -6,8 +6,8 @@ const $ = id => document.getElementById(id);
 document.querySelectorAll('[data-icon]').forEach(el => el.outerHTML = icon(el.dataset.icon));
 const pageSize = 12;
 let library, page = 1, active, timer, expiry;
-const typeOf = item => item.series ? 'tv' : isVideo(item) ? 'movie' : 'photo';
-const labels = {photo:'照片', movie:'电影', tv:'电视剧'};
+const typeOf = item => item.is_file ? 'file' : item.series ? 'tv' : isVideo(item) ? 'movie' : 'photo';
+const labels = {file:'文件', photo:'照片', movie:'电影', tv:'电视剧'};
 const endpoint = item => '/api/media/' + item.id;
 const title = item => item.series ? [item.series, episodeLabel(item), item.title].join(' · ') : item.title;
 
@@ -142,11 +142,12 @@ function row(item) {
       <button class="rename" title="重命名" aria-label="重命名">${icon('edit')}</button>
       <button class="remove" title="删除" aria-label="删除">${icon('trash')}</button>
     </div>`;
-  node.querySelector('img').src = endpoint(item) + '/cover';
+  if (item.is_file) node.querySelector('img').outerHTML = icon('file');
+  else node.querySelector('img').src = endpoint(item) + '/cover';
   node.querySelector('strong').textContent = title(item);
   node.querySelector('small').textContent = item.sample ? '示例文件' : item.filename || item.ext;
   node.querySelector('.media-name').title = title(item);
-  node.querySelector('.media-name').onclick = () => preview(item);
+  node.querySelector('.media-name').onclick = () => item.is_file ? link.click() : preview(item);
   const link = node.querySelector('a');
   link.href = endpoint(item) + '/file';
   link.download = item.title + item.ext;
@@ -204,6 +205,7 @@ function manage(item, removing) {
   $('prompt').hidden = !removing;
   prepareDelete(removing, active, title(item), $('prompt'), $('apply'));
   $('title').hidden = $('title').disabled = removing;
+  $('title').maxLength = item.is_file ? 255 : 150;
   $('title').value = item.title;
   $('edit').showModal();
   if (!removing) $('title').select();

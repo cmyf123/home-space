@@ -17,6 +17,7 @@
     <nav aria-label="媒体分类">
       <button data-tab="home" aria-current="page">首页</button>
       <button data-tab="photo">照片</button>
+      <button data-tab="file">文件</button>
       <button data-tab="movie">电影</button>
       <button data-tab="tv">电视剧</button>
       <button data-tab="heart">收藏</button>
@@ -83,6 +84,7 @@
 
 <div id="menu" popover="auto">
   <button id="moveFavorite" hidden><i data-icon="folder"></i>移至收藏文件夹</button>
+  <button id="moveFile" hidden><i data-icon="folder"></i>移动文件</button>
   <button id="movePhoto" hidden><i data-icon="album"></i>更改相册</button>
   <button id="rename" hidden><i data-icon="edit"></i>重命名</button>
   <a id="save"><i data-icon="download"></i>下载原件</a>
@@ -97,6 +99,7 @@
     <p id="usage"></p></div></div>
   <div class="stats">
     <button data-tab="photo"><i data-icon="photo"></i><span><b id="photos">–</b> 张照片</span></button>
+    <button data-tab="file"><i data-icon="file"></i><span><b id="fileCount">–</b> 个文件</span></button>
     <button data-tab="movie"><i data-icon="movie"></i><span><b id="movies">–</b> 部电影</span></button>
     <button data-tab="tv"><i data-icon="tv"></i><span><b id="shows">–</b> 部电视剧</span></button>
   </div>
@@ -144,7 +147,7 @@
   <div id="albumFields">
     <div class="album-top">
       <label for="uploadAlbum">照片相册</label>
-      <button class="add-album" id="createUploadAlbum"><i data-icon="plus"></i>新建相册</button>
+      <button class="add-album" id="createUploadAlbum"><i data-icon="plus"></i><span id="newUploadGroup">新建相册</span></button>
     </div>
     <select id="uploadAlbum"></select>
   </div>

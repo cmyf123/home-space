@@ -1,12 +1,21 @@
 # 拾光小家
 
-一个可以在家庭局域网运行的共享相册和电影库。手机、平板和电脑用浏览器打开同一个地址，全家共用媒体和收藏，管理员负责文件整理与权限设置。支持多文件上传、拖放、按名称搜索、分类、网格和列表、排序、全屏看图、视频进度跳转与原件下载。所有资源均在本机提供，运行时无需外网或第三方账号。
+一个可以在家庭局域网运行的共享相册、影视库和文件空间。手机、平板和电脑用浏览器打开同一个地址，全家共用媒体和收藏，管理员负责文件整理与权限设置。支持多文件上传、拖放、按名称搜索、分类、网格和列表、排序、全屏看图、视频进度跳转与原件下载。所有资源均在本机提供，运行时无需外网或第三方账号。
 
 ## 浏览家庭空间
 
 - 首页展示当天日期和最近添加的内容。切换到分类或搜索后，页面直接显示结果。点右上角猫咪头像可查看分类数量、跳转到分类或进入管理后台。
 - 照片可全屏查看，在手机上左右轻扫切换，电脑上可用方向键。选择上传文件前，可展开「支持的格式与大小」查看限制。
 - 首页插画随项目提供。品牌名和欢迎语使用 Ma Shan Zheng 字体的本地子集，许可见 [SIL OFL 1.1](frontend/static/MaShanZheng-OFL.txt)。其余文字使用系统字体。
+
+## 家庭文件
+
+打开「照片」旁的「文件」，点「新建文件夹」，例如「家庭资料」。选中文件夹后点「上传」，可一次选择多个文件，也可拖放上传。上传窗口里也能选择或新建文件夹。文件夹支持一级分类，未指定文件夹的内容归入「未分类」。
+
+- 支持任意格式，包括无扩展名文件和空文件。单个文件仍受 `HOME_MAX_MB` 限制。通过这里上传的照片和视频只在文件区归类。
+- 点击文件即可按文件名下载。网页和脚本也作为附件下载，不在线执行。服务不做病毒扫描，请谨慎打开来源不明的文件。
+- 管理员可移动文件、改名或删除文件夹。删除文件夹会将其中的文件移回「未分类」，保留文件本身。
+- 升级时自动更新数据库结构。两处存储都用独立编号和 `.bin` 后缀保存原始内容，同名文件互不覆盖。文件名和文件夹信息保存在主目录的 `library.db`，请一并备份数据库。
 
 ## 收藏文件夹
 
@@ -66,13 +75,13 @@ python -m backend.admin
 | 操作 | 家庭成员 | 管理员 |
 | --- | --- | --- |
 | 浏览、搜索、收藏、创建收藏文件夹、整理收藏、下载 | 可以 | 可以 |
-| 新建相册、上传照片、电影、电视剧 | 默认允许，管理员可暂停 | 可以 |
-| 管理相册、调整照片所属相册、重命名或删除收藏文件夹 | 不允许 | 可以 |
+| 新建相册和文件夹、上传媒体和普通文件 | 默认允许，管理员可暂停 | 可以 |
+| 管理相册和文件夹、移动照片和普通文件、重命名或删除收藏文件夹 | 不允许 | 可以 |
 | 修改名称、从媒体库删除 | 不允许 | 可以，删除前需确认，默认保留已有备份 |
 | 显示或隐藏示例、调整上传权限 | 不允许 | 可以 |
 | 查看磁盘用量、按大小整理文件 | 不允许进入后台 | 可以 |
 
-后台列出可见媒体，电视剧按单集管理。点击文件名可预览。存储空间面板显示主存储和备份存储的路径、所在磁盘用量和可用空间。两个目录位于同一分区时，两行显示的是同一份剩余空间。家庭原件大小只统计媒体库中上传的原始文件，不包括备份、封面、数据库和示例。暂停上传只影响新请求，已开始的上传可继续。共享设置变更后其他设备刷新即可看到。
+后台列出可见媒体，电视剧按单集管理。点击媒体名可预览，点击普通文件名可下载。存储空间面板显示主存储和备份存储的路径、所在磁盘用量和可用空间。两个目录位于同一分区时，两行显示的是同一份剩余空间。家庭原件大小只统计媒体库中上传的原始文件，不包括备份、封面、数据库和示例。暂停上传只影响新请求，已开始的上传可继续。共享设置变更后其他设备刷新即可看到。
 
 升级时保留原数据目录或按下方说明迁移旧卷。未设置管理员密码前，重命名、删除与修改共享设置均不可用。管理员密码不能代替网站的访问密码，请只在可信内网使用，推荐通过 HTTPS 访问。
 
@@ -85,7 +94,7 @@ python -m backend.admin
 | `HOME_DATA` | `./data` | `/data` | 原件、封面、`library.db`（含相册、收藏、剧集信息和本地管理员密码哈希） |
 | `HOME_BACKUP` | `./backup` | `/backup` | 新上传的原件和封面，与主目录中的文件同名 |
 
-新上传的每张照片、每部电影、每一集电视剧都会分块写入两个目录。只有两份原件和封面都保存成功后，文件才出现在媒体库中。任一目录不可写、空间不足或发生写入错误时，上传会失败，系统会尝试清理本次产生的文件。排除故障后请重新上传。网站删除文件时默认保留备份。**双份保存不包括数据库，仍需[定期备份完整数据](#格式存储与备份)。**
+新上传的每张照片、每部电影、每一集电视剧和每个普通文件都会分块写入两个目录。只有两份原件和相应封面（普通文件无封面）都保存成功后，文件才出现在媒体库中。任一目录不可写、空间不足或发生写入错误时，上传会失败，系统会尝试清理本次产生的文件。排除故障后请重新上传。网站删除文件时默认保留备份。**双份保存不包括数据库，仍需[定期备份完整数据](#格式存储与备份)。**
 
 ### 媒体目录结构
 
@@ -94,6 +103,10 @@ python -m backend.admin
 ```text
 data/
 ├── library.db                  主目录独有的数据库
+├── files/
+│   ├── <编号>.bin               未分类文件
+│   └── 家庭资料-8b3e7a12/
+│       └── <编号>.bin
 ├── images/
 │   ├── <编号>.jpg               未分类照片
 │   └── 春游-3a8c1f20/           相册名称和相册编号前 8 位
@@ -144,7 +157,7 @@ docker compose up -d
 docker compose run --rm --no-deps home-space sh -ec '
   test -s /data/library.db
   test -z "$(ls -A /backup)" || { echo "备份目录非空，已停止"; exit 1; }
-  for dir in images movies tv; do
+  for dir in images movies tv files; do
     if test -d "/data/$dir"; then cp -R "/data/$dir" /backup/; fi
   done
   find /data -maxdepth 1 -type f ! -name "library.db*" -exec cp -t /backup -- {} +
@@ -257,17 +270,21 @@ Windows PowerShell 可用 `py -3.12 -m venv .venv`，然后用 `.venv\Scripts\py
 
 | 接口 | 功能 |
 | --- | --- |
-| GET /api/media | 媒体列表 items、相册列表 albums、收藏文件夹 favoriteFolders、共享设置和单文件大小上限 |
+| GET /api/media | 媒体列表 items、相册列表 albums、文件夹 fileFolders、收藏文件夹 favoriteFolders、共享设置和单文件大小上限 |
 | POST /api/favorite-folders | 提交 name 新建全家共享的收藏文件夹，重名返回 409 |
 | PATCH /api/favorite-folders/{id} | 管理员提交 name 重命名文件夹 |
 | DELETE /api/favorite-folders/{id} | 管理员删除文件夹，保留收藏并清空 folder_id |
 | POST /api/albums | JSON 提交 name（1 至 60 个字符），成功返回 id 和 name。重名返回 409 |
 | PATCH /api/albums/{id} | 仅管理员可提交 name 重命名相册 |
 | DELETE /api/albums/{id} | 仅管理员可删除相册，照片的 album_id 置为 null |
+| POST /api/file-folders | JSON 提交 name 创建共享文件夹 |
+| PATCH /api/file-folders/{id} | 管理员提交 name 重命名文件夹 |
+| DELETE /api/file-folders/{id} | 管理员删除文件夹，保留文件 |
+| POST /api/files?name=文件名 | 文件名 URL 编码，可附带 file_folder_id。请求体为原始字节，需提供 Content-Length |
 | POST /api/media?name=文件名 | 请求体为文件原始字节，需提供 Content-Length，文件名 URL 编码。照片可附带查询参数 album_id 指定已有相册。上传单集时同时传入查询参数 series（剧名）、season 和 episode（均为 1 至 9999 的整数），重复集号返回 409 |
-| GET /api/media/{id}/cover | JPEG 封面 |
-| GET /api/media/{id}/file | 原件，支持 HEAD 和单段 Range 请求 |
-| PATCH /api/media/{id} | 可更新 favorite，指定 folder_id 自动收藏，传 null 移回未分类。仅管理员可更新 title 或为已上传的照片指定 album_id（传 null 移回未分类） |
+| GET /api/media/{id}/cover | JPEG 封面，普通文件无封面 |
+| GET /api/media/{id}/file | 原件，普通文件按附件下载，支持 HEAD 和单段 Range 请求 |
+| PATCH /api/media/{id} | 可更新 favorite，指定 folder_id 自动收藏，传 null 移回未分类。仅管理员可更新 title 或为已上传的照片指定 album_id、为普通文件指定 file_folder_id（传 null 移回未分类） |
 | DELETE /api/media/{id} | 仅管理员可删除。默认保留备份，查询参数 `deleteBackup=true` 同时删除备份原件和封面 |
 | PATCH /api/settings | 仅管理员可更新 showSamples 或 allowUploads 布尔值 |
 | GET /api/admin/session | 检查密码是否已配置及当前管理会话状态 |
@@ -279,8 +296,8 @@ Windows PowerShell 可用 `py -3.12 -m venv .venv`，然后用 `.venv\Scripts\py
 
 ## 格式、存储与备份
 
-- 支持 JPEG、PNG、WebP、GIF，单张上限 6400 万像素。HEIC 请先导出为 JPEG。
-- 支持 MP4、MOV、M4V（H.264、AV1 或 VP9）和 WebM（VP8、VP9 或 AV1）。直接播放原件，不自动转码。浏览器能否解码画面与声音取决于设备，推荐 MP4 + H.264 + AAC。遇到 MKV、HEVC 或没有声音时，可在本机转换后上传：
+- 照片页支持 JPEG、PNG、WebP、GIF，单张上限 6400 万像素。HEIC 请先导出为 JPEG。
+- 电影和电视剧页支持 MP4、MOV、M4V（H.264、AV1 或 VP9）和 WebM（VP8、VP9 或 AV1）。直接播放原件，不自动转码。浏览器能否解码画面与声音取决于设备，推荐 MP4 + H.264 + AAC。遇到 MKV、HEVC 或没有声音时，可在本机转换后上传：
   ```sh
   ffmpeg -i input.mkv -map 0:v:0 -map '0:a:0?' -c:v libx264 -pix_fmt yuv420p -crf 21 -c:a aac -movflags +faststart output.mp4
   ```

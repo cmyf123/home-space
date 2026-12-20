@@ -77,7 +77,7 @@ class Storage:
             raise
         else:
             # Leave folders containing retained backups or active uploads untouched.
-            for folder in {src.parent for src, _ in moved if src.parent.parent.name == "images"}:
+            for folder in {src.parent for src, _ in moved if src.parent.parent.name in ("images", "files")}:
                 if folder not in self.identities:
                     try:
                         folder.rmdir()
@@ -129,14 +129,15 @@ class Upload:
             await asyncio.to_thread(sync, primary, backup)
         return self.original.stat().st_size
 
-    def mirror_cover(self, size):
+    def finish(self, size):
         self.storage.check(self.storage.primary)
         self.storage.check(self.storage.backup)
         if self.partial.stat().st_size != size:
             raise OSError("备份文件大小不符")
-        with self.cover.open("rb") as source, self.create(self.backup.parent / self.cover.name) as dest:
-            shutil.copyfileobj(source, dest)
-            sync(dest)
+        if self.cover is not None:
+            with self.cover.open("rb") as source, self.create(self.backup.parent / self.cover.name) as dest:
+                shutil.copyfileobj(source, dest)
+                sync(dest)
         if self.backup.exists():
             raise FileExistsError(self.backup)
         self.partial.rename(self.backup)

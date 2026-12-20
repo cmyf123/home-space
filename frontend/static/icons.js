@@ -1,4 +1,5 @@
 const drawings = {
+  file: '<path d="M5 2h9l5 5v15H5zM14 2v6h5M9 12h6m-6 4h5"/>',
   folder: '<path d="M2 7V5a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7ZM2 9h20"/>',
   shield: '<path d="M12 2 3.5 5.5V11c0 5 3.5 8.3 8.5 11 5-2.7 8.5-6 8.5-11V5.5zM8 12l3 3 5-6"/>',
   drive: '<path d="M2 14l3-10h14l3 10M2 14h20v6H2zM6 17h.1m3 0h.1"/>',

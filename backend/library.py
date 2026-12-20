@@ -35,6 +35,9 @@ class Library:
             CREATE TABLE IF NOT EXISTS albums (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE
             );
+            CREATE TABLE IF NOT EXISTS file_folders (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE
+            );
             CREATE TABLE IF NOT EXISTS favorite_folders (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE
             );
@@ -52,6 +55,8 @@ class Library:
             columns = {row["name"] for row in self.db.execute("PRAGMA table_info(media)")}
             for name, kind in (("filename", "TEXT"), ("series", "TEXT"),
                                ("season", "INTEGER"), ("episode", "INTEGER"),
+                               ("is_file", "INTEGER NOT NULL DEFAULT 0"),
+                               ("file_folder_id", "TEXT REFERENCES file_folders(id) ON DELETE SET NULL"),
                                ("folder_id", "TEXT REFERENCES favorite_folders(id) ON DELETE SET NULL"),
                                ("album_id", "TEXT REFERENCES albums(id) ON DELETE SET NULL")):
                 if name not in columns:
@@ -77,12 +82,26 @@ class Library:
         rows = self.db.execute("SELECT * FROM media WHERE sample <= ? ORDER BY sample, created DESC",
                                (options["showSamples"],))
         albums = self.db.execute("SELECT id, name FROM albums ORDER BY rowid DESC")
+        files = self.db.execute("SELECT id, name FROM file_folders ORDER BY rowid DESC")
         folders = self.db.execute("SELECT id, name FROM favorite_folders ORDER BY rowid DESC")
         return {**options, "items": [dict(row) for row in rows], "albums": [dict(row) for row in albums],
-                "favoriteFolders": [dict(row) for row in folders]}
+                "fileFolders": [dict(row) for row in files], "favoriteFolders": [dict(row) for row in folders]}
 
     def has_album(self, album_id):
         return self.db.execute("SELECT 1 FROM albums WHERE id=?", (album_id,)).fetchone() is not None
+
+    def file_directory(self, folder_id):
+        if folder_id is None:
+            return Path("files")
+        folder = self.db.execute("SELECT name FROM file_folders WHERE id=?", (folder_id,)).fetchone()
+        if not folder:
+            return None
+        return self.album_folder(folder["name"], folder_id, "files")
+
+    def row_directory(self, row):
+        if row["is_file"]:
+            return self.file_directory(row["file_folder_id"])
+        return self.directory(row["ext"], row["album_id"], row["series"])
 
     def has_episode(self, series, season, episode):
         return self.db.execute(
@@ -90,12 +109,14 @@ class Library:
             (series, season, episode),
         ).fetchone() is not None
 
-    def insert(self, key, title, ext, created, size, duration, filename, series, season, episode, album_id=None):
+    def insert(self, key, title, ext, created, size, duration, filename, series, season, episode, album_id=None,
+               is_file=False, file_folder_id=None):
         with self.db:
             self.db.execute("""
-                INSERT INTO media(id,title,ext,created,size,duration,filename,series,season,episode,album_id)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?)
-            """, (key, title, ext, created, size, duration, filename, series, season, episode, album_id))
+                INSERT INTO media(id,title,ext,created,size,duration,filename,series,season,episode,album_id,is_file,file_folder_id)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """, (key, title, ext, created, size, duration, filename, series, season, episode, album_id,
+                  is_file, file_folder_id))
 
     def get(self, key):
         return self.db.execute("SELECT * FROM media WHERE id=?", (key,)).fetchone()
@@ -111,27 +132,32 @@ class Library:
         return self.album_folder(album["name"], album_id)
 
     @staticmethod
-    def album_folder(name, album_id):
+    def album_folder(name, album_id, base="images"):
         # Keep Chinese names readable, avoiding reserved characters and collisions.
-        name = re.sub(r'[<>:"/\\|?*]', "_", name).strip(". ") or "相册"
-        return Path("images") / f"{name}-{album_id[:8]}"
+        name = re.sub(r'[<>:"/\\|?*]', "_", name).strip(". ") or ("相册" if base == "images" else "文件夹")
+        return Path(base) / f"{name}-{album_id[:8]}"
 
     @staticmethod
     def filenames(row):
+        if row["is_file"]:
+            return (row["id"] + ".bin",)
         return row["id"] + row["ext"], row["id"] + ".cover.jpg"
 
     def organize(self, row, destination, move):
-        old = self.directory(row["ext"], row["album_id"], row["series"])
+        old = self.row_directory(row)
         for name in self.filenames(row):
             move(old / name, destination / name)
             # Older releases wrote directly under the two storage roots.
-            move(Path(name), destination / name)
+            if not row["is_file"]:
+                move(Path(name), destination / name)
 
     def paths(self, row):
         key = row["id"]
         if row["sample"]:
             return EXAMPLES / (key + row["ext"]), EXAMPLES / (key + ".jpg")
-        folder = self.directory(row["ext"], row["album_id"], row["series"])
+        folder = self.row_directory(row)
+        if row["is_file"]:
+            return media_path(self.root, folder / self.filenames(row)[0]), None
         paths = []
         for name in self.filenames(row):
             path = media_path(self.root, folder / name)
@@ -146,10 +172,11 @@ class Library:
                 self.db.execute("DELETE FROM media WHERE id=?", (row["id"],))
                 if row["sample"]:
                     return True
-                folder = self.directory(row["ext"], row["album_id"], row["series"])
+                folder = self.row_directory(row)
                 for root in roots:
                     for name in self.filenames(row):
-                        for relative in (folder / name, Path(name)):
+                        candidates = [folder / name] if row["is_file"] else [folder / name, Path(name)]
+                        for relative in candidates:
                             path = media_path(root, relative)
                             try:
                                 path.stat()

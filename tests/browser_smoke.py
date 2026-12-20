@@ -227,6 +227,45 @@ def exercise_favorite_folders(page):
     page.set_viewport_size({"width": 1280, "height": 820})
 
 
+def exercise_files(page):
+    page.click('nav [data-tab="file"]')
+    page.get_by_role("button", name="新建文件夹").click()
+    page.fill("#albumName", "家庭资料")
+    page.click("#saveAlbum")
+    expect(page.locator("#heading")).to_have_text("家庭资料")
+    page.click("#upload")
+    expect(page.locator("#uploadAlbum option:checked")).to_have_text("家庭资料")
+    expect(page.locator("#files")).to_have_attribute("accept", "")
+    files = [{"name": name, "mimeType": "application/octet-stream", "buffer": body}
+             for name, body in [("工作计划.pdf", b"demo"), ("例子.html", b"<script>alert(1)</script>"),
+                                ("README", b"hello"), ("资料.zip", b"archive"), ("empty.xlsx", b"")]]
+    page.set_input_files("#files", files)
+    expect(page.get_by_text("上传成功")).to_have_count(len(files))
+    page.click("#done")
+    expect(page.locator(".file-card")).to_have_count(len(files))
+    for width in (320, 390, 760, 992, 1152, 1360):
+        page.set_viewport_size({"width": width, "height": 812})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+        assert page.evaluate("Array.from(document.querySelectorAll('nav button')).every(b=>b.scrollHeight<=b.clientHeight)")
+    page.fill("#search", "例子")
+    with page.expect_download() as result:
+        page.click(".file-card .open")
+    assert result.value.suggested_filename == "例子.html"
+    assert result.value.path().read_bytes() == files[1]["buffer"]
+    page.click(".more")
+    page.click("#moveFile")
+    page.select_option("#moveTo", label="未分类")
+    page.click("#confirm")
+    expect(page.locator(".card")).to_have_count(0)
+    page.locator(".album").filter(has_text="未分类").click()
+    expect(page.locator(".title")).to_have_text("例子.html")
+    page.click('nav [data-tab="photo"]')
+    expect(page.locator(".file-card")).to_have_count(0)
+    page.goto(URL + "/admin")
+    page.select_option("#type", "file")
+    expect(page.locator("#count")).to_have_text(str(len(files)))
+
+
 def exercise(page, password):
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
@@ -343,6 +382,7 @@ def exercise(page, password):
     expect(page.locator("#count")).to_have_text("0")
     page.click(".back")
     exercise_albums(page, samples)
+    exercise_files(page)
     assert not errors, errors
     print("Browser smoke test passed")
 

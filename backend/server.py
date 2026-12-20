@@ -7,6 +7,7 @@ import sqlite3
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 from aiohttp import web
 
@@ -149,63 +150,73 @@ async def favorite_folder(request):
     return web.json_response({"id": folder_id, "name": name}, status=200 if key else 201)
 
 
+@routes.post("/api/file-folders")
+@routes.patch("/api/file-folders/{key}")
+@routes.delete("/api/file-folders/{key}")
 @routes.post("/api/albums")
 @routes.patch("/api/albums/{key}")
-async def save_album(request):
+@routes.delete("/api/albums/{key}")
+async def manage_directory(request):
+    files = request.path.startswith("/api/file-folders")
+    table, column, base, label = (("file_folders", "file_folder_id", "files", "文件夹") if files else
+                                  ("albums", "album_id", "images", "相册"))
     key = request.match_info.get("key")
     if key and not request.app[ADMIN].authorized(request):
-        return error("仅管理员可重命名相册", 403)
+        return error(f"仅管理员可重命名或删除{label}", 403)
     if not key and not can_upload(request):
         return error("管理员已暂停家庭上传", 403)
-    name = (await fields(request)).get("name")
-    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60 or not name.isprintable():
-        return error("请输入 1 至 60 个字符的相册名称")
-    name = name.strip()
-    if name in ("全部照片", "未分类"):
-        return error("请换一个相册名称")
+    deleting = request.method == "DELETE"
+    if not deleting:
+        name = (await fields(request)).get("name")
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60 or not name.isprintable():
+            return error(f"请输入 1 至 60 个字符的{label}名称")
+        name = name.strip()
+        if name in ("全部文件" if files else "全部照片", "未分类"):
+            return error(f"请换一个{label}名称")
     lib = request.app[LIB]
     db = lib.db
-    album_id = key or uuid.uuid4().hex
+    folder_id = key or uuid.uuid4().hex
     try:
         with request.app[STORAGE].moves() as move, db:
             if key:
-                target = lib.album_folder(name, key)
-                for row in db.execute("SELECT * FROM media WHERE album_id=?", (key,)):
+                target = Path(base) if deleting else lib.album_folder(name, key, base)
+                for row in db.execute(f"SELECT * FROM media WHERE {column}=?", (key,)):
                     lib.organize(row, target, move)
-                if not db.execute("UPDATE albums SET name=? WHERE id=?", (name, key)).rowcount:
-                    return error("相册已被移除，请刷新页面", 404)
+                if deleting:
+                    result = db.execute(f"DELETE FROM {table} WHERE id=?", (key,))
+                else:
+                    result = db.execute(f"UPDATE {table} SET name=? WHERE id=?", (name, key))
+                if not result.rowcount:
+                    return error(f"{label}已被移除，请刷新页面", 404)
             else:
-                db.execute("INSERT INTO albums(id,name) VALUES (?,?)", (album_id, name))
+                db.execute(f"INSERT INTO {table}(id,name) VALUES (?,?)", (folder_id, name))
     except sqlite3.IntegrityError:
-        return error("已有同名相册，请换一个名称", 409)
-    return web.json_response({"id": album_id, "name": name}, status=200 if key else 201)
+        return error(f"已有同名{label}，请换一个名称", 409)
+    if deleting:
+        return web.Response(status=204)
+    return web.json_response({"id": folder_id, "name": name}, status=200 if key else 201)
 
 
-@routes.delete("/api/albums/{key}")
-async def remove_album(request):
-    if not request.app[ADMIN].authorized(request):
-        return error("仅管理员可删除相册", 403)
-    lib = request.app[LIB]
-    db = lib.db
-    with request.app[STORAGE].moves() as move, db:
-        for row in db.execute("SELECT * FROM media WHERE album_id=?", (request.match_info["key"],)):
-            lib.organize(row, Path("images"), move)
-        # The foreign key clears album_id. Files and photos stay in the library.
-        if not db.execute("DELETE FROM albums WHERE id=?", (request.match_info["key"],)).rowcount:
-            return error("相册已被移除，请刷新页面", 404)
-    return web.Response(status=204)
-
-
+@routes.post("/api/files")
 @routes.post("/api/media")
 async def upload(request):
     if not can_upload(request):
         return error("管理员已暂停家庭上传", 403)
     name = Path(request.query.get("name", "").replace("\\", "/"))
-    ext = name.suffix.lower()
-    title = clean_title(name.stem)
-    if ext not in PHOTOS and ext not in MOVIES:
+    generic = request.path == "/api/files"
+    file_folder = request.query.get("file_folder_id")
+    if generic:
+        if any(k not in ("name", "file_folder_id") for k in request.query):
+            return error("普通文件不支持媒体参数")
+        if name.name in ("", ".", "..") or len(name.name) > 255 or not name.name.isprintable():
+            return error("文件名无效")
+    elif file_folder is not None:
+        return error("请在文件页上传")
+    ext = "" if generic else name.suffix.lower()
+    title = name.name if generic else clean_title(name.stem)
+    if not generic and ext not in PHOTOS and ext not in MOVIES:
         return error("请选择 JPG、PNG、WebP、GIF、MP4、MOV、M4V 或 WebM 文件", 415)
-    if not title or not request.content_length or request.headers.get("Content-Encoding"):
+    if not title or request.content_length is None or (not generic and not request.content_length) or request.headers.get("Content-Encoding"):
         return error("文件名或文件大小无效")
     if request.content_length > request.app[MAX_SIZE]:
         return error("文件超过上传大小限制", 413)
@@ -235,9 +246,11 @@ async def upload(request):
             return error("该季已有这一集，请检查集号", 409)
 
     key = uuid.uuid4().hex
-    directory = lib.directory(ext, album_id, series)
-    original = lib.root / directory / (key + ext)
-    cover = lib.root / directory / (key + ".cover.jpg")
+    directory = lib.file_directory(file_folder) if generic else lib.directory(ext, album_id, series)
+    if directory is None:
+        return error("文件夹不存在，请重新选择")
+    original = lib.root / directory / (key + (".bin" if generic else ext))
+    cover = None if generic else lib.root / directory / (key + ".cover.jpg")
     files = Upload(request.app[STORAGE], original, cover)
     async with request.app[SLOTS]:
         # Only publish the library entry after both copies have been written.
@@ -246,20 +259,23 @@ async def upload(request):
             size = await files.receive(request.content)
             if size != request.content_length:
                 return error("上传中断，请重试")
-            files.create(cover).close()
             duration = None
-            if ext in PHOTOS:
-                await asyncio.to_thread(photo_cover, original, cover, PHOTOS[ext])
-            else:
-                duration = await asyncio.to_thread(movie_cover, original, cover, ext)
-            await asyncio.to_thread(files.mirror_cover, size)
+            if not generic:
+                files.create(cover).close()
+                if ext in PHOTOS:
+                    await asyncio.to_thread(photo_cover, original, cover, PHOTOS[ext])
+                else:
+                    duration = await asyncio.to_thread(movie_cover, original, cover, ext)
+            await asyncio.to_thread(files.finish, size)
+            if generic and lib.file_directory(file_folder) != directory:
+                return error("文件夹已变更，请重新选择后上传", 409)
             # The library may have changed while we received the file and generated its cover.
             if album_id and (not lib.has_album(album_id) or directory != lib.directory(ext, album_id)):
                 return error("相册已变更，请重新选择后上传", 409)
             if series and lib.has_episode(series, season, episode):
                 return error("该季已有这一集，请检查集号", 409)
             lib.insert(key, title, ext, datetime.now(timezone.utc).isoformat(), size, duration,
-                       name.name, series, season, episode, album_id)
+                       name.name, series, season, episode, album_id, generic, file_folder)
             committed = True
         except (OSError, sqlite3.OperationalError) as exc:
             logging.warning("双份保存失败 %s: %s", key, exc)
@@ -279,10 +295,18 @@ async def edit(request):
         return error("仅管理员可重命名", 403)
     if "album_id" in data and not request.app[ADMIN].authorized(request):
         return error("仅管理员可更改照片所属相册", 403)
-    if not data or data.keys() - {"title", "favorite", "album_id", "folder_id"}:
+    if "file_folder_id" in data and not request.app[ADMIN].authorized(request):
+        return error("仅管理员可移动文件", 403)
+    if not data or data.keys() - {"title", "favorite", "album_id", "folder_id", "file_folder_id"}:
         return error("请指定名称、相册或收藏状态")
     row = item(request)
     lib = request.app[LIB]
+    file_folder = data.get("file_folder_id", row["file_folder_id"])
+    if "file_folder_id" in data:
+        if not row["is_file"] or (file_folder is not None and not isinstance(file_folder, str)):
+            return error("只能给普通文件指定文件夹")
+        if lib.file_directory(file_folder) is None:
+            return error("文件夹不存在")
     album_id = data.get("album_id", row["album_id"])
     if "album_id" in data:
         if row["sample"] or row["ext"] not in PHOTOS:
@@ -293,6 +317,12 @@ async def edit(request):
     liked = data.get("favorite", bool(row["favorite"]))
     if not isinstance(title, str) or not clean_title(title) or not isinstance(liked, bool):
         return error("名称或收藏状态无效")
+    if row["is_file"]:
+        title = title.strip()
+        if len(title) > 255 or not title.isprintable() or title in (".", "..") or "/" in title or chr(92) in title:
+            return error("文件名无效")
+    else:
+        title = clean_title(title)
     folder_id = data.get("folder_id", row["folder_id"])
     if "folder_id" in data and folder_id is not None:
         if not isinstance(folder_id, str) or not lib.db.execute(
@@ -304,10 +334,12 @@ async def edit(request):
     if not liked:
         folder_id = None
     with request.app[STORAGE].moves() as move, lib.db:
+        if row["file_folder_id"] != file_folder:
+            lib.organize(row, lib.file_directory(file_folder), move)
         if row["album_id"] != album_id:
             lib.organize(row, lib.directory(row["ext"], album_id), move)
-        lib.db.execute("UPDATE media SET title=?, favorite=?, album_id=?, folder_id=? WHERE id=?",
-                       (clean_title(title), liked, album_id, folder_id, row["id"]))
+        lib.db.execute("UPDATE media SET title=?, favorite=?, album_id=?, folder_id=?, file_folder_id=? WHERE id=?",
+                       (title, liked, album_id, folder_id, file_folder, row["id"]))
     return web.json_response(dict(lib.get(row["id"])))
 
 
@@ -339,6 +371,15 @@ async def serve(request):
     row = item(request)
     original, cover = request.app[LIB].paths(row)
     is_cover = request.match_info["resource"] == "cover"
+    if row["is_file"]:
+        if is_cover:
+            raise web.HTTPNotFound()
+        return web.FileResponse(original, headers={
+            "Content-Type": "application/octet-stream",
+            "Content-Disposition": "attachment; filename*=UTF-8''" + quote(row["title"], safe=""),
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, no-store",
+        })
     response = web.FileResponse(cover if is_cover else original)
     response.headers["Cache-Control"] = "private, max-age=3600" if is_cover else "private, no-cache"
     response.headers["X-Content-Type-Options"] = "nosniff"

@@ -13,7 +13,7 @@ API = web.AppKey("api", str)
 PASSWORD = web.AppKey("password", str)
 FORWARD = {"content-length", "content-type", "range", "if-range", "if-modified-since",
            "if-none-match", "x-home-space"}
-RETURN = {"content-type", "content-length", "accept-ranges", "content-range", "etag",
+RETURN = {"content-disposition", "content-type", "content-length", "accept-ranges", "content-range", "etag",
           "last-modified", "cache-control", "set-cookie"}
 
 

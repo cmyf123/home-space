@@ -262,6 +262,64 @@ class SiteTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(list(outside.iterdir()))
         self.assertFalse(list(self.root.rglob("*.jpg")))
 
+    async def test_generic_upload_and_download(self):
+        from urllib.parse import unquote
+        created = await self.site.post("/api/file-folders", json={"name": "资料"}, headers=WRITE)
+        self.assertEqual(created.status, 201)
+        folder = await created.json()
+        self.assertEqual((await self.catalog())["fileFolders"], [folder])
+        for name, payload in (("网页.html", b"<script>alert(1)</script>"), ("LICENSE", b"hello"),
+                              ("empty", b""), ("test.tar.gz", b"not gzip"), ("photo.jpg", b"arbitrary"),
+                              ("data.xyz", bytes(range(256)) * 3500)):
+            result = await self.site.post("/api/files", headers=WRITE, data=payload,
+                                          params={"name": name, "file_folder_id": folder["id"]})
+            self.assertEqual(result.status, 201, name)
+            row = await result.json()
+            self.assertTrue(row["is_file"])
+            self.assertEqual(row["title"], name)
+            self.assertEqual(row["file_folder_id"], folder["id"])
+            path = "/api/media/" + row["id"]
+            self.assertEqual((await self.site.get(path + "/cover")).status, 404)
+            download = await self.site.get(path + "/file")
+            self.assertEqual(await download.read(), payload)
+            self.assertEqual(download.content_type, "application/octet-stream")
+            self.assertEqual(download.headers["X-Content-Type-Options"], "nosniff")
+            self.assertEqual(unquote(download.headers["Content-Disposition"]), "attachment; filename*=UTF-8''" + name)
+            for root in (self.root, self.backup):
+                target = root / "files" / ("资料-" + folder["id"][:8]) / (row["id"] + ".bin")
+                self.assertEqual(target.read_bytes(), payload)
+        await self.site.close()
+        await self.backend.close()
+        await self.start()
+        url = "/api/file-folders/" + folder["id"]
+        self.assertEqual((await self.site.delete(url, headers=WRITE)).status, 403)
+        self.assertEqual((await self.site.patch(path, json={"file_folder_id": None}, headers=WRITE)).status, 403)
+        await self.login()
+        self.assertEqual((await self.site.patch(url, json={"name": "新目录"}, headers=WRITE)).status, 200)
+        self.assertEqual(await (await self.site.get(path + "/file")).read(), payload)
+        self.assertEqual((await self.site.delete(url, headers=WRITE)).status, 204)
+        self.assertEqual(await (await self.site.get(path + "/file")).read(), payload)
+        for root in (self.root, self.backup):
+            self.assertEqual(len(list((root / "files").glob("*.bin"))), 6)
+        self.assertEqual((await self.site.delete(path + "?deleteBackup=true", headers=WRITE)).status, 204)
+        for root in (self.root, self.backup):
+            self.assertFalse((root / "files" / (row["id"] + ".bin")).exists())
+
+    async def test_file_permissions_and_invalid_folders(self):
+        async def upload(**params):
+            return await self.site.post("/api/files", headers=WRITE, data=b"sample",
+                                        params={"name": "../../document.pdf", **params})
+
+        self.assertEqual((await upload(file_folder_id="missing")).status, 400)
+        self.assertEqual((await upload(album_id="abc")).status, 400)
+        response = await upload()
+        self.assertEqual((await response.json())["title"], "document.pdf")
+        await self.login()
+        await self.site.patch("/api/settings", json={"allowUploads": False}, headers=WRITE)
+        await self.site.post("/api/admin/logout", headers=WRITE)
+        self.assertEqual((await upload()).status, 403)
+        self.assertEqual((await self.site.post("/api/file-folders", headers=WRITE, json={"name": "禁止"})).status, 403)
+
     async def test_favorite_folders(self):
         url = "/api/favorite-folders"
 

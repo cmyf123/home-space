@@ -6,10 +6,16 @@ const videos = '.mp4,.webm,.m4v,.mov';
 let context, tv, pending = [], sending = false, cancelled = false, xhr;
 let manualNumbers = false;
 
+const groups = () => context.files ? context.library.fileFolders : context.library.albums;
+
 export function showUploader(options) {
   context = options;
   $('formats').open = false;
-  fillAlbumSelect($('uploadAlbum'), context.library.albums, context.albumId);
+  document.querySelector('.upload-modes').hidden = context.files;
+  $('uploadTitle').textContent = context.files ? '上传文件' : '上传到家庭空间';
+  $('newUploadGroup').textContent = context.files ? '新建文件夹' : '新建相册';
+  document.querySelector('label[for="uploadAlbum"]').textContent = context.files ? '目标文件夹' : '照片相册';
+  fillAlbumSelect($('uploadAlbum'), groups(), context.albumId);
   const titles = new Set(context.library.items.filter(i => i.series).map(i => i.series));
   $('knownShows').replaceChildren(...Array.from(titles, title => new Option(title, title)));
   $('showName').value = context.series;
@@ -28,22 +34,22 @@ function setMode(seriesMode) {
   $('albumFields').hidden = tv;
   $('queue').replaceChildren();
   $('uploadActions').hidden = true;
-  $('files').accept = tv ? videos : allTypes;
+  $('files').accept = context.files ? '' : tv ? videos : allTypes;
   updateHint();
-  $('limit').textContent = (tv ? '支持 ' : '支持 JPG、PNG、GIF、WebP、') +
+  $('limit').textContent = context.files ? '支持任意格式，单个文件不超过 ' + context.bytes(context.library.maxSize) + '。' : (tv ? '支持 ' : '支持 JPG、PNG、GIF、WebP、') +
     'MP4、MOV、M4V 和 WebM。视频推荐 H.264 + AAC，单个文件不超过 ' + context.bytes(context.library.maxSize) + '。';
 }
 
 function updateHint() {
-  $('dropHint').textContent = tv ? '可多选，按文件名排序，确认集号后上传'
+  $('dropHint').textContent = context.files ? '支持任意格式，可多选或拖入，选择后自动上传' : tv ? '可多选，按文件名排序，确认集号后上传'
     : $('uploadAlbum').value ? '选择或拖入后自动上传，仅照片加入相册' : '或将文件拖到这里，选择后自动上传';
 }
 $('uploadAlbum').onchange = updateHint;
 $('createUploadAlbum').onclick = () => showAlbumForm(null, album => {
   context.library = context.albumCreated(album);
-  fillAlbumSelect($('uploadAlbum'), context.library.albums, album.id);
+  fillAlbumSelect($('uploadAlbum'), groups(), album.id);
   updateHint();
-});
+}, context.files ? 'file' : 'photo');
 
 function nextNumber() {
   const series = $('showName').value.trim(), season = Number($('season').value);
@@ -159,7 +165,7 @@ async function upload() {
     status.textContent = '正在上传…';
     try {
       const photo = /\.(jpe?g|png|gif|webp)$/i.test(file.name);
-      const metadata = tv ? {series, season, episode:number.value} : photo && albumId ? {album_id:albumId} : null;
+      const metadata = context.files ? (albumId ? {file_folder_id:albumId} : null) : tv ? {series, season, episode:number.value} : photo && albumId ? {album_id:albumId} : null;
       await send(file, progress, status, metadata);
       if (photo) photoCount++;
       progress.value = 1;
@@ -171,7 +177,7 @@ async function upload() {
     } finally { xhr = null; }
   }
   context.library = await context.complete({success, series, season, photoCount, albumId});
-  fillAlbumSelect($('uploadAlbum'), context.library.albums, albumId);
+  fillAlbumSelect($('uploadAlbum'), groups(), albumId);
   updateHint();
   if (tv) suggestEpisode();
   sending = false;
@@ -181,15 +187,15 @@ async function upload() {
 $('startUpload').onclick = upload;
 function send(file, progress, status, metadata) {
   return new Promise((resolve, reject) => {
-    if (!/\.(jpe?g|png|gif|webp|mp4|mov|m4v|webm)$/i.test(file.name)) return reject(new Error('不支持的文件格式'));
-    if (file.size > context.library.maxSize || !file.size) return reject(new Error('文件过大或为空'));
+    if (!context.files && !/\.(jpe?g|png|gif|webp|mp4|mov|m4v|webm)$/i.test(file.name)) return reject(new Error('不支持的文件格式'));
+    if (file.size > context.library.maxSize || (!context.files && !file.size)) return reject(new Error('文件过大或为空'));
     xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/media?name=' + encodeURIComponent(file.name) + (metadata ? '&' + new URLSearchParams(metadata) : ''));
+    xhr.open('POST', (context.files ? '/api/files?name=' : '/api/media?name=') + encodeURIComponent(file.name) + (metadata ? '&' + new URLSearchParams(metadata) : ''));
     xhr.setRequestHeader('X-Home-Space','1');
     xhr.responseType = 'json';
     xhr.upload.onprogress = event => {
       progress.value = event.loaded / file.size;
-      status.textContent = progress.value === 1 ? '正在生成封面并完成双份保存…' : Math.floor(100 * progress.value) + '%';
+      status.textContent = progress.value === 1 ? '正在完成双份保存…' : Math.floor(100 * progress.value) + '%';
     };
     xhr.onload = () => {
       if (xhr.status === 201) resolve();

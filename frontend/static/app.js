@@ -12,7 +12,7 @@ function updateDate() {
   $('today').dateTime = now.toLocaleDateString('sv-SE');
 }
 updateDate();
-const category = {home: '最近添加', photo: '全部照片', movie: '全部电影', tv: '全部电视剧', heart: '我的收藏'};
+const category = {home: '最近添加', photo: '全部照片', file: '全部文件', movie: '全部电影', tv: '全部电视剧', heart: '我的收藏'};
 const pageSize = 40;
 let library, shown = [], tab = 'home', limit = pageSize;
 let active, viewing, slide, toastTimer;
@@ -21,7 +21,7 @@ const endpoint = item => '/api/media/' + item.id;
 let selectedSeries = '', selectedSeason = 1;
 let selectedCollection;
 const searchTips = {home:'搜索照片、电影、剧集', movie:'搜索电影名或文件名', tv:'搜索剧名、集名或集号',
-                    photo:'搜索照片', heart:'搜索收藏'};
+                    photo:'搜索照片', file:'搜索文件名', heart:'搜索收藏'};
 function duration(seconds) {
   const t = Math.max(1, Math.round(seconds));
   const two = n => String(n).padStart(2, '0');
@@ -51,7 +51,7 @@ function card(item) {
   node.innerHTML = `
     <button class="open">
       <span class="thumb">
-        <img loading="lazy" alt="" src="${endpoint(item)}/cover">
+        ${item.is_file ? '<span class="document">' + icon('file') + '<b></b></span>' : '<img loading="lazy" alt="" src="' + endpoint(item) + '/cover">'}
         ${isVideo(item) ? '<span class="play">' + icon('play') + '</span><span class="length">' + duration(item.duration) + '</span>' : ''}
       </span>
       <span class="meta"><span class="title"></span><span class="date">${date(item)}</span>
@@ -60,6 +60,21 @@ function card(item) {
     <button class="like" aria-label="收藏" aria-pressed="${!!item.favorite}">${icon('heart')}</button>
     <button class="more" aria-label="更多操作">${icon('more')}</button>`;
   node.querySelector('.title').textContent = item.title;
+  if (item.is_file) {
+    node.classList.add('file-card');
+    const ext = item.title.match(/\.([a-z0-9]{1,8})$/i)?.[1]?.toUpperCase() || 'FILE';
+    node.querySelector('.document b').textContent = ext;
+    node.dataset.tone = /^(PDF|PPTX?)$/.test(ext) ? 'coral' : /^(XLSX?|CSV|ODS)$/.test(ext) ? 'sage'
+      : /^(ZIP|RAR|TAR|GZ|7Z)$/.test(ext) ? 'gold' : 'blue';
+    const link = document.createElement('a');
+    link.className = 'open';
+    link.title = '下载 ' + item.title;
+    download(link, item);
+    link.append(...node.querySelector('.open').childNodes);
+    node.querySelector('.open').replaceWith(link);
+    node.querySelector('.date').textContent = bytes(item.size) + ' · ' + date(item);
+    node.querySelector('.thumb').insertAdjacentHTML('beforeend', icon('download'));
+  }
   if (item.seasons) {
     node.classList.add('show-card');
     node.querySelector('.like').remove();
@@ -74,10 +89,10 @@ function card(item) {
     node.querySelector('.title').textContent = selectedSeries ? '第 ' + item.episode + ' 集 · ' + item.title : item.series;
     node.querySelector('.date').textContent = selectedSeries ? date(item) : episodeLabel(item) + ' · ' + item.title;
   }
-  node.querySelector('.open').onclick = () => {
-    viewing = tab === 'heart' ? shown : item.series
+  if (!item.is_file) node.querySelector('.open').onclick = () => {
+    viewing = tab === 'heart' ? shown.filter(other => !other.is_file) : item.series
       ? library.items.filter(other => other.series === item.series).sort(episodeOrder)
-      : shown.filter(other => !other.seasons && !other.series);
+      : shown.filter(other => !other.is_file && !other.seasons && !other.series);
     openSlide(viewing.indexOf(item));
     $('viewer').showModal();
   };
@@ -102,20 +117,22 @@ function render() {
   $('upload').hidden = $('addEpisodes').hidden = !(admin || allowUploads);
   $('adminLink').textContent = admin ? '管理后台 · 已登录' : '管理后台';
   $('uploadNotice').hidden = admin || allowUploads;
-  $('photos').textContent = items.filter(item => !isVideo(item)).length;
+  $('fileCount').textContent = items.filter(item => item.is_file).length;
+  $('photos').textContent = items.filter(item => !item.is_file && !isVideo(item)).length;
   $('movies').textContent = items.filter(item => isVideo(item) && !item.series).length;
   $('shows').textContent = new Set(items.filter(item => item.series).map(item => item.series)).size;
 
   const query = $('search').value.trim();
   const favorites = tab === 'heart';
-  const groups = favorites ? library.favoriteFolders : albums;
+  const files = tab === 'file';
+  const groups = files ? library.fileFolders : favorites ? library.favoriteFolders : albums;
   const group = groups.find(a => a.id === selectedCollection);
   if (!groups.length || (selectedCollection && !group)) selectedCollection = undefined;
-  $('albumBar').hidden = !favorites && (tab !== 'photo' || !(albums.length || admin || allowUploads));
+  $('albumBar').hidden = !favorites && ((!files && tab !== 'photo') || !(groups.length || admin || allowUploads));
   $('newAlbum').hidden = !(favorites || admin || allowUploads);
   $('editAlbum').hidden = !admin || !group || !!query;
-  if (!$('albumBar').hidden) renderCollections(groups, items, selectedCollection, selectCollection, favorites);
-  const tip = selectedSeries ? '搜索本季剧集' : group ? (favorites ? '搜索文件夹内的收藏' : '搜索相册内的照片') : searchTips[tab];
+  if (!$('albumBar').hidden) renderCollections(groups, items, selectedCollection, selectCollection, tab);
+  const tip = selectedSeries ? '搜索本季剧集' : group ? (files ? '搜索文件夹内的文件' : favorites ? '搜索文件夹内的收藏' : '搜索相册内的照片') : searchTips[tab];
   $('search').placeholder = tip;
   $('search').setAttribute('aria-label', tip);
 
@@ -158,6 +175,7 @@ function render() {
     }
     else if (favorites) empty('点击爱心，收藏喜欢的照片和视频', '返回首页', () => changeTab('home'));
     else if (!admin && !allowUploads) empty('这里还没有内容，家庭上传已暂停', '刷新', refresh);
+    else if (files) empty('这里还没有文件，支持上传任意格式', '上传文件', openUpload);
     else if (tab === 'photo') empty(group ? '给这个相册添上第一张照片吧' : '这里还没有照片', '上传照片', openUpload);
     else if (tab === 'tv') empty('还没有电视剧，上传后可按季选集播放', '上传电视剧', openUpload);
     else empty('这里还空着，放一张喜欢的照片吧', '上传照片或电影', openUpload);
@@ -174,13 +192,13 @@ function selectCollection(id) {
 }
 function editCollection(existing) {
   const favorites = tab === 'heart';
-  const groups = favorites ? library.favoriteFolders : library.albums;
+  const groups = tab === 'file' ? library.fileFolders : favorites ? library.favoriteFolders : library.albums;
   const current = existing ? groups.find(a => a.id === selectedCollection) : null;
   showAlbumForm(current, async saved => {
     await refresh();
     selectCollection(saved?.id);
-    if (current) toast(saved ? '名称已保存' : favorites ? '文件夹已删除，收藏已保留' : '相册已删除，照片已保留');
-  }, favorites);
+    if (current) toast(saved ? '名称已保存' : tab === 'file' ? '文件夹已删除，文件已保留' : favorites ? '文件夹已删除，收藏已保留' : '相册已删除，照片已保留');
+  }, tab);
 }
 $('newAlbum').onclick = () => editCollection(false);
 $('editAlbum').onclick = () => editCollection(true);
@@ -304,7 +322,8 @@ function showMenu(item, button) {
   active = item;
   $('moveFavorite').hidden = !library.favoriteFolders.length;
   $('moveFavorite').lastChild.textContent = item.favorite ? '移至收藏文件夹' : '收藏到文件夹';
-  $('movePhoto').hidden = !library.admin || item.sample || isVideo(item) || !library.albums.length;
+  $('moveFile').hidden = !library.admin || !item.is_file || !library.fileFolders.length;
+  $('movePhoto').hidden = item.is_file || !library.admin || item.sample || isVideo(item) || !library.albums.length;
   download($('save'), item);
   const rect = button.getBoundingClientRect();
   menu.showPopover();
@@ -321,23 +340,24 @@ $('viewerDelete').onclick = () => {
 };
 function manage(action) {
   menu.hidePopover();
-  const folder = action === 'moveFavorite';
-  const removing = action === 'remove', moving = action === 'movePhoto' || folder;
-  $('moveTo').name = folder ? 'folder_id' : 'album_id';
-  $('moveTo').setAttribute('aria-label', folder ? '目标收藏文件夹' : '目标相册');
-  $('manageTitle').textContent = folder ? '选择收藏文件夹' : moving ? '更改相册' : removing ? '删除文件' : '重命名';
+  const folder = action === 'moveFavorite', file = action === 'moveFile';
+  const removing = action === 'remove', moving = action === 'movePhoto' || folder || file;
+  $('moveTo').name = file ? 'file_folder_id' : folder ? 'folder_id' : 'album_id';
+  $('moveTo').setAttribute('aria-label', file ? '目标文件夹' : folder ? '目标收藏文件夹' : '目标相册');
+  $('manageTitle').textContent = file ? '移动文件' : folder ? '选择收藏文件夹' : moving ? '更改相册' : removing ? '删除文件' : '重命名';
   $('confirm').textContent = removing ? '确认删除' : '保存';
   $('confirm').classList.toggle('red', removing);
   $('newName').hidden = $('newName').disabled = removing || moving;
   $('moveTo').hidden = !moving;
-  if (moving) fillAlbumSelect($('moveTo'), folder ? library.favoriteFolders : library.albums, active[$('moveTo').name]);
+  if (moving) fillAlbumSelect($('moveTo'), file ? library.fileFolders : folder ? library.favoriteFolders : library.albums, active[$('moveTo').name]);
   $('warning').hidden = !removing;
   prepareDelete(removing, active, active.series ? [active.series, episodeLabel(active), active.title].join(' · ') : active.title, $('warning'), $('confirm'));
+  $('newName').maxLength = active.is_file ? 255 : 150;
   $('newName').value = active.title;
   $('manage').showModal();
   if (!removing && !moving) $('newName').select();
 }
-for (const action of ['rename', 'remove', 'movePhoto', 'moveFavorite']) $(action).onclick = () => manage(action);
+for (const action of ['rename', 'remove', 'movePhoto', 'moveFavorite', 'moveFile']) $(action).onclick = () => manage(action);
 $('editForm').onsubmit = async event => {
   event.preventDefault();
   const removing = !$('warning').hidden, moving = !$('moveTo').hidden;
@@ -346,12 +366,12 @@ $('editForm').onsubmit = async event => {
   try {
     if (removing) await api(endpoint(active) + ($('deleteBackup').checked ? '?deleteBackup=true' : ''), 'DELETE');
     else if (folder) await api(endpoint(active), 'PATCH', {favorite:true, folder_id:$('moveTo').value || null});
-    else if (moving) await api(endpoint(active), 'PATCH', {album_id:$('moveTo').value || null});
+    else if (moving) await api(endpoint(active), 'PATCH', {[$('moveTo').name]:$('moveTo').value || null});
     else await api(endpoint(active), 'PATCH', {title:$('newName').value});
     $('manage').close();
     if (removing && $('viewer').open) $('viewer').close();
     await refresh();
-    toast(removing ? '文件已删除' : folder ? '收藏已更新' : moving ? '照片所属相册已更新' : '名称已保存');
+    toast(removing ? '文件已删除' : folder ? '收藏已更新' : moving ? '已移动' : '名称已保存');
   } catch (error) { toast(error.message); }
   finally { $('confirm').disabled = false; }
 };
@@ -377,9 +397,10 @@ function openUpload() {
   if (!library) return refresh();
   if (!library.admin && !library.allowUploads) return toast('家庭上传已暂停');
   showUploader({
-    library, tv:tab === 'tv', series:selectedSeries, season:selectedSeason, albumId:tab === 'photo' ? selectedCollection : undefined, bytes, toast,
+    library, files:tab === 'file', tv:tab === 'tv', series:selectedSeries, season:selectedSeason, albumId:['photo','file'].includes(tab) ? selectedCollection : undefined, bytes, toast,
     albumCreated(album) {
-      library.albums = [album, ...library.albums];
+      const key = tab === 'file' ? 'fileFolders' : 'albums';
+      library[key] = [album, ...library[key]];
       render();
       return library;
     },
@@ -388,7 +409,8 @@ function openUpload() {
       if (!success) return library;
       $('sort').value = 'new';
       $('order').textContent = '最新上传';
-      if (photoCount && (albumId || tab === 'photo')) changeTab('photo', {albumId});
+      if (tab === 'file') changeTab('file', {albumId});
+      else if (photoCount && (albumId || tab === 'photo')) changeTab('photo', {albumId});
       else changeTab(series ? 'tv' : 'home', {series, season});
       return library;
     },
