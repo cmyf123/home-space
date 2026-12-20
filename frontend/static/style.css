@@ -417,3 +417,6 @@ dialog h2 {font-size:21px;margin-bottom:22px}
 .admin-link {width:100%;gap:10px;padding-top:16px;margin-top:20px;border-top:1px solid var(--line);font-size:15px}
 .admin-link .i-shield {color:var(--accent)}
 .admin-link .i-next {margin-left:auto;width:17px}
+#backupChoice {display:flex;align-items:center;gap:9px;margin-top:18px;font-size:14px;cursor:pointer}
+#deleteBackup {width:18px;height:18px;margin:0;accent-color:#cc4938}
+#viewerDelete:hover {color:#ffad92}

@@ -1,5 +1,7 @@
+import logging
 import re
 import sqlite3
+import uuid
 from pathlib import Path
 
 from .media import PHOTOS
@@ -130,9 +132,40 @@ class Library:
             paths.append(path if path.exists() else media_path(self.root, Path(name)))
         return tuple(paths)
 
-    def remove(self, row):
-        with self.db:
-            if not row["sample"]:
-                for path in self.paths(row):
-                    path.unlink(missing_ok=True)
-            self.db.execute("DELETE FROM media WHERE id=?", (row["id"],))
+    def remove(self, row, roots):
+        # Stage each file on its own filesystem before committing the catalog change.
+        staged = []
+        try:
+            with self.db:
+                self.db.execute("DELETE FROM media WHERE id=?", (row["id"],))
+                if row["sample"]:
+                    return True
+                folder = self.directory(row["ext"], row["album_id"], row["series"])
+                for root in roots:
+                    for name in self.filenames(row):
+                        for relative in (folder / name, Path(name)):
+                            path = media_path(root, relative)
+                            try:
+                                path.stat()
+                            except FileNotFoundError:
+                                continue
+                            if not path.is_file():
+                                raise OSError("文件类型异常")
+                            temp = path.with_name(f".{name}.{uuid.uuid4().hex}.deleting")
+                            path.rename(temp)
+                            staged.append((path, temp))
+        except BaseException:
+            for path, temp in reversed(staged):
+                try:
+                    temp.rename(path)
+                except OSError:
+                    logging.exception("恢复删除失败的文件时出错 %s", temp)
+            raise
+        cleaned = True
+        for _, temp in staged:
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                logging.exception("无法清理待删除文件 %s", temp)
+                cleaned = False
+        return cleaned

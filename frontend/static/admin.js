@@ -1,5 +1,5 @@
 import {icon} from './icons.js';
-import {api, date, bytes} from './common.js';
+import {prepareDelete, api, date, bytes} from './common.js';
 import {isVideo, matches, episodeLabel} from './library.js';
 
 const $ = id => document.getElementById(id);
@@ -100,7 +100,7 @@ async function load() {
   const ready = disk.writable && backupDisk.writable;
   $('backupStatus').classList.toggle('danger', !ready);
   $('backupStatus').textContent = ready
-    ? '新上传的原件和封面会保存两份。从网站删除时保留备份。相册和收藏等信息请另行备份数据库。'
+    ? '新上传的原件和封面会保存两份。从网站删除时默认保留备份。相册和收藏等信息请另行备份数据库。'
     : '暂时无法双份保存。请检查两个目录的挂载、权限和剩余空间后再上传。';
   $('storage').textContent = '家庭原件 ' + uploads.length + ' 个 · ' +
     bytes(uploads.reduce((sum, item) => sum + item.size, 0)) + '，单文件上限 ' + bytes(library.maxSize);
@@ -202,7 +202,7 @@ function manage(item, removing) {
   $('apply').textContent = removing ? '确认删除' : '保存';
   $('apply').classList.toggle('red', removing);
   $('prompt').hidden = !removing;
-  $('prompt').textContent = '确定从家庭媒体库删除「' + title(item) + '」吗？网站无法撤销，已有备份会保留。';
+  prepareDelete(removing, active, title(item), $('prompt'), $('apply'));
   $('title').hidden = $('title').disabled = removing;
   $('title').value = item.title;
   $('edit').showModal();
@@ -214,7 +214,7 @@ $('change').onsubmit = async event => {
   const deleting = $('title').disabled;
   $('apply').disabled = true;
   try {
-    if (deleting) await api(endpoint(active), 'DELETE');
+    if (deleting) await api(endpoint(active) + ($('deleteBackup').checked ? '?deleteBackup=true' : ''), 'DELETE');
     else await api(endpoint(active), 'PATCH', {title:$('title').value});
     $('edit').close();
     await load();

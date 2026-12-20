@@ -22,3 +22,18 @@ export async function api(path, method = 'GET', body) {
   }
   return data;
 }
+
+export function prepareDelete(removing, item, label, warning, confirm) {
+  const checkbox = document.getElementById('deleteBackup');
+  document.getElementById('backupChoice').hidden = !removing || !!item.sample;
+  checkbox.checked = false;
+  if (!removing) return;
+  checkbox.onchange = () => {
+    const detail = item.sample ? '只移除示例记录。' : checkbox.checked
+      ? '主存储和备份中的文件都将删除，无法撤销。'
+      : '将删除主存储中的原件和封面，保留已有备份。';
+    warning.textContent = '确定从家庭媒体库删除「' + label + '」吗？' + detail;
+    confirm.textContent = checkbox.checked ? '删除两份文件' : '确认删除';
+  };
+  checkbox.onchange();
+}

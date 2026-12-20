@@ -85,6 +85,7 @@
   <button id="movePhoto" hidden><i data-icon="album"></i>更改相册</button>
   <button id="rename" hidden><i data-icon="edit"></i>重命名</button>
   <a id="save"><i data-icon="download"></i>下载原件</a>
+  <a href="/admin" id="deleteLogin" hidden><i data-icon="shield"></i>登录管理后台删除</a>
   <button class="danger" id="remove" hidden><i data-icon="trash"></i>删除</button>
 </div>
 
@@ -109,6 +110,7 @@
     <button class="dismiss" aria-label="关闭"><i data-icon="close"></i></button>
     <span id="position"></span>
     <button id="like" aria-label="收藏"><i data-icon="heart"></i></button>
+    <button id="viewerDelete" hidden title="删除文件" aria-label="删除文件"><i data-icon="trash"></i></button>
     <a id="download" aria-label="下载原件" title="下载原件"><i data-icon="download"></i></a>
   </div>
   <div class="stage">
@@ -126,6 +128,7 @@
     <input id="newName" aria-label="新名称" required maxlength="150">
     <select id="moveTo" aria-label="目标相册" hidden></select>
     <p id="warning"></p>
+    <label id="backupChoice" hidden><input type="checkbox" id="deleteBackup">同时删除备份中的原件和封面</label>
     <div class="buttons"><button class="dismiss" type="button">取消</button><button class="primary" id="confirm"></button></div>
   </form>
 </dialog>

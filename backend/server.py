@@ -272,7 +272,22 @@ async def edit(request):
 async def delete(request):
     if not request.app[ADMIN].authorized(request):
         return error("仅管理员可删除文件", 403)
-    request.app[LIB].remove(item(request))
+    mode = request.query.get("deleteBackup", "false")
+    if mode not in ("true", "false"):
+        return error("删除备份选项无效")
+    storage = request.app[STORAGE]
+    roots = [storage.primary]
+    if mode == "true":
+        roots.append(storage.backup)
+    row = item(request)
+    if not row["sample"]:
+        for root in roots:
+            storage.check(root)
+    try:
+        if not request.app[LIB].remove(row, roots):
+            return error("记录已移除，部分文件未清理，请检查服务日志并刷新页面", 500)
+    except sqlite3.OperationalError:
+        return error("无法更新数据库，请检查主存储写入权限", 503)
     return web.Response(status=204)
 
 

@@ -127,6 +127,40 @@ class SiteTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((self.root / "tv" / (key + ".mp4")).exists())
         self.assertEqual((self.backup / "tv" / (key + ".mp4")).read_bytes(), original)
 
+    async def test_delete_both_copies_requires_admin_and_explicit_choice(self):
+        album = await (await self.create_album("海边")).json()
+        data = (EXAMPLES / "dog.jpg").read_bytes()
+        row = await (await self.upload("dog.jpg", data, album_id=album["id"])).json()
+        url = "/api/media/" + row["id"]
+        both = url + "?deleteBackup=true"
+        self.assertEqual((await self.site.delete(both, headers=WRITE)).status, 403)
+        await self.login()
+        self.assertEqual((await self.site.delete(url + "?deleteBackup=1", headers=WRITE)).status, 400)
+        self.assertEqual(await (await self.site.get(url + "/file")).read(), data)
+        self.assertEqual((await self.site.delete(both, headers=WRITE)).status, 204)
+        for root in (self.root, self.backup):
+            self.assertFalse(any(p.is_file() and row["id"] in p.name for p in root.rglob("*")))
+        self.assertEqual((await self.site.get(url + "/file")).status, 404)
+        self.assertEqual((await self.catalog())["albums"], [album])
+
+    async def test_delete_restores_primary_when_backup_rename_fails(self):
+        await self.login()
+        data = (EXAMPLES / "dog.jpg").read_bytes()
+        row = await (await self.upload("dog.jpg", data)).json()
+        url = "/api/media/" + row["id"]
+        rename = Path.rename
+
+        def fail_backup(path, target):
+            if self.backup in path.parents:
+                raise PermissionError("backup")
+            return rename(path, target)
+
+        with patch.object(Path, "rename", fail_backup):
+            self.assertEqual((await self.site.delete(url + "?deleteBackup=true", headers=WRITE)).status, 503)
+        self.assertEqual(await (await self.site.get(url + "/file")).read(), data)
+        for root in (self.root, self.backup):
+            self.assertEqual(len(list(root.rglob("*.jpg"))), 2)
+
     async def test_unavailable_backup_does_not_publish_upload(self):
         await self.login()
         before = await self.catalog()

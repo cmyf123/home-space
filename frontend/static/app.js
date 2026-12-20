@@ -1,4 +1,4 @@
-import {date, bytes, api} from './common.js';
+import {prepareDelete, date, bytes, api} from './common.js';
 import {showUploader} from './upload.js';
 import {icon} from './icons.js';
 import {isVideo, episodeOrder, episodeLabel, selectItems} from './library.js';
@@ -29,7 +29,7 @@ function duration(seconds) {
 }
 function toast(text) {
   clearTimeout(toastTimer);
-  const target = document.querySelector('dialog[open]') || document.body;
+  const target = $('manage').open ? $('manage') : document.querySelector('dialog[open]') || document.body;
   target.append($('toast'));
   $('toast').textContent = text;
   $('toast').hidden = false;
@@ -96,6 +96,8 @@ function empty(text, label, action) {
 function render() {
   if (!library) return;
   const { items, albums, admin, allowUploads } = library;
+  $('viewerDelete').hidden = !admin;
+  $('deleteLogin').hidden = admin;
   $('rename').hidden = $('remove').hidden = $('sampleSetting').hidden = !admin;
   $('upload').hidden = $('addEpisodes').hidden = !(admin || allowUploads);
   $('adminLink').textContent = admin ? '管理后台 · 已登录' : '管理后台';
@@ -301,6 +303,11 @@ function showMenu(item, button) {
 }
 window.addEventListener('scroll', () => menu.hidePopover(), {passive:true});
 $('save').onclick = () => menu.hidePopover();
+$('viewerDelete').onclick = () => {
+  active = viewing[slide];
+  $('screen').querySelector('video')?.pause();
+  manage('remove');
+};
 function manage(action) {
   menu.hidePopover();
   const removing = action === 'remove', moving = action === 'movePhoto';
@@ -311,7 +318,7 @@ function manage(action) {
   $('moveTo').hidden = !moving;
   if (moving) fillAlbumSelect($('moveTo'), library.albums, active.album_id);
   $('warning').hidden = !removing;
-  $('warning').textContent = '确定从家庭媒体库删除「' + active.title + '」吗？网站无法撤销，已有备份会保留。';
+  prepareDelete(removing, active, active.series ? [active.series, episodeLabel(active), active.title].join(' · ') : active.title, $('warning'), $('confirm'));
   $('newName').value = active.title;
   $('manage').showModal();
   if (!removing && !moving) $('newName').select();
@@ -322,10 +329,11 @@ $('editForm').onsubmit = async event => {
   const removing = !$('warning').hidden, moving = !$('moveTo').hidden;
   $('confirm').disabled = true;
   try {
-    if (removing) await api(endpoint(active), 'DELETE');
+    if (removing) await api(endpoint(active) + ($('deleteBackup').checked ? '?deleteBackup=true' : ''), 'DELETE');
     else if (moving) await api(endpoint(active), 'PATCH', {album_id:$('moveTo').value || null});
     else await api(endpoint(active), 'PATCH', {title:$('newName').value});
     $('manage').close();
+    if (removing && $('viewer').open) $('viewer').close();
     await refresh();
     toast(removing ? '文件已删除' : moving ? '照片所属相册已更新' : '名称已保存');
   } catch (error) { toast(error.message); }
