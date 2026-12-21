@@ -14,12 +14,7 @@
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:background="@drawable/card" android:padding="20dp">
             <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:text="家庭服务器地址" android:labelFor="@+id/address" android:textColor="#563727" android:textStyle="bold"/>
-            <EditText android:id="@id/address" android:layout_width="match_parent" android:layout_height="52dp"
-                android:hint="192.168.1.10:3000" android:inputType="textUri" android:singleLine="true"
-                android:textSize="16sp" android:imeOptions="actionNext"/>
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:text="访问密码" android:layout_marginTop="16dp" android:labelFor="@+id/password"
+                android:text="家庭访问密码" android:labelFor="@+id/password"
                 android:textColor="#563727" android:textStyle="bold"/>
             <EditText android:id="@id/password" android:layout_width="match_parent" android:layout_height="52dp"
                 android:hint="未设置可留空" android:inputType="textPassword" android:singleLine="true"
@@ -27,11 +22,11 @@
             <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:accessibilityLiveRegion="polite" android:textColor="#A44120" android:layout_marginTop="8dp"/>
             <Button android:id="@+id/connect" android:layout_width="match_parent" android:layout_height="52dp"
-                android:background="@drawable/connect" android:text="连接小家" android:textSize="17sp"
+                android:background="@drawable/connect" android:text="登录小家" android:textSize="17sp"
                 android:textColor="#FFFFFF" android:layout_marginTop="12dp"/>
         </LinearLayout>
         <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="仅记住地址，密码只在本次连接中使用。\nHTTP 未加密，请只连接可信的家庭网络。"
+            android:text="访问密码仅用于本次登录。\nHTTP 未加密，请只连接可信的家庭网络。"
             android:textColor="#816756" android:gravity="center" android:lineSpacingExtra="4dp"
             android:textSize="13sp" android:layout_marginTop="24dp"/>
     </LinearLayout>

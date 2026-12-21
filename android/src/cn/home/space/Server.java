@@ -12,6 +12,10 @@ final class Server {
     final String origin;
     final String password;
 
+    Server(String password) {
+        this("http://192.168.31.58:2000", password);
+    }
+
     Server(String address, String password) {
         String value = address.trim();
         boolean implicit = !value.contains("://");

@@ -18,6 +18,10 @@ public final class ConnectionTest {
     }
 
     public static void main(String[] args) throws Exception {
+        Server home = new Server("test");
+        assert home.origin.equals("http://192.168.31.58:2000");
+        assert home.password.equals("test");
+        assert !home.owns("http://192.168.31.58:3000/");
         assert new Server("192.168.0.8", "").origin.equals("http://192.168.0.8:3000");
         assert new Server("https://Home.local:443/", "").origin.equals("https://home.local");
         for (String bad : new String[]{"", "file:///etc", "http://user@home", "home:70000", "home/a", "home?q"}) {

@@ -42,27 +42,18 @@ public final class HomeActivity extends Activity {
         closeWeb();
         root.removeAllViews();
         getLayoutInflater().inflate(R.layout.connect, root);
-        EditText address = findViewById(R.id.address);
         EditText password = findViewById(R.id.password);
         TextView status = findViewById(R.id.status);
         Button connect = findViewById(R.id.connect);
-        address.setText(getPreferences(0).getString("address", ""));
         status.setText(message);
         password.setOnEditorActionListener((v, action, event) -> {
             if (action != EditorInfo.IME_ACTION_DONE) return false;
             return connect.performClick();
         });
         connect.setOnClickListener(v -> {
-            Server target;
-            try {
-                target = new Server(address.getText().toString(), password.getText().toString());
-            } catch (IllegalArgumentException e) {
-                status.setText("请填写主机和端口，例如 192.168.1.10:3000");
-                return;
-            }
+            Server target = new Server(password.getText().toString());
             getSystemService(InputMethodManager.class).hideSoftInputFromWindow(v.getWindowToken(), 0);
             connect.setEnabled(false);
-            address.setEnabled(false);
             password.setEnabled(false);
             status.setText("正在连接…");
             worker.execute(() -> {
@@ -70,12 +61,10 @@ public final class HomeActivity extends Activity {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     if (error == null) {
-                        getPreferences(0).edit().putString("address", target.origin).apply();
                         password.setText("");
                         openSite(target);
                     } else {
                         connect.setEnabled(true);
-                        address.setEnabled(true);
                         password.setEnabled(true);
                         status.setText(error);
                     }
@@ -89,7 +78,7 @@ public final class HomeActivity extends Activity {
         try {
             c = target.open(target.origin + "/api/admin/session");
             c.setReadTimeout(8000);
-            if (c.getResponseCode() == 401) return "请检查家庭访问密码（HOME_PASSWORD）。";
+            if (c.getResponseCode() == 401) return "访问密码不正确，请重新输入。";
             if (c.getResponseCode() == 200) {
                 try (BufferedReader reader = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8))) {
                     JSONObject session = new JSONObject(reader.readLine());
@@ -98,7 +87,7 @@ public final class HomeActivity extends Activity {
             }
             return "未找到拾光小家服务，请检查端口。";
         } catch (Exception e) {
-            return "连接失败，请检查 Wi-Fi、服务地址和端口。";
+            return "连接失败，请确认已连接家庭 Wi-Fi，且服务器正在运行。";
         } finally {
             if (c != null) c.disconnect();
         }
@@ -111,7 +100,7 @@ public final class HomeActivity extends Activity {
         root.addView(web);
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
-        settings.setUserAgentString(settings.getUserAgentString() + " HomeSpaceAndroid/1");
+        settings.setUserAgentString(settings.getUserAgentString() + " HomeSpaceAndroid/1.1");
         settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
@@ -258,9 +247,9 @@ public final class HomeActivity extends Activity {
                 closed -> {
                     if (web == null || "true".equals(closed)) return;
                     if (web.canGoBack()) { web.goBack(); return; }
-                    new AlertDialog.Builder(this).setTitle("拾光小家").setMessage(server.origin)
+                    new AlertDialog.Builder(this).setTitle("拾光小家").setMessage("确定退出拾光小家吗？")
                             .setPositiveButton("继续浏览", null)
-                            .setNeutralButton("更换服务器", (d, which) -> connectScreen(""))
+                            .setNeutralButton("重新登录", (d, which) -> connectScreen(""))
                             .setNegativeButton("退出", (d, which) -> finish()).show();
                 });
     }
