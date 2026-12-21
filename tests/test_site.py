@@ -262,6 +262,41 @@ class SiteTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(list(outside.iterdir()))
         self.assertFalse(list(self.root.rglob("*.jpg")))
 
+    async def test_read_documents(self):
+        from zipfile import ZipFile
+
+        async def read(name, data):
+            upload = await self.site.post("/api/files", headers=WRITE, params={"name": name}, data=data)
+            self.assertEqual(upload.status, 201)
+            path = "/api/media/" + (await upload.json())["id"] + "/read"
+            return await self.site.get(path)
+
+        def zipped(name, xml):
+            data = io.BytesIO()
+            with ZipFile(data, "w") as archive:
+                archive.writestr(name, xml)
+            return data.getvalue()
+
+        for name, content, expected in [
+            ("家庭.txt", "读书".encode("gb18030"), "读书"),
+            ("目录.MD", b"<script>test</script>", "<script>test</script>"),
+            ("信.docx", zipped("word/document.xml", '<w:document xmlns:w="abc"><w:p><w:r><w:t>家书</w:t>'
+                              '</w:r></w:p></w:document>'), "家书"),
+            ("账本.xlsx", zipped("xl/worksheets/sheet1.xml",
+                               '<sheet><row><c><v>101</v></c><c><v>102</v></c></row></sheet>'), "101\t102"),
+            ("相聚.pptx", zipped("ppt/slides/slide1.xml", '<doc><p><t>团圆</t></p></doc>'), "团圆"),
+            ("活动.odt", zipped("content.xml", '<doc><p>出游</p></doc>'), "出游"),
+        ]:
+            response = await read(name, content)
+            self.assertEqual(response.status, 200, name)
+            self.assertIn(expected, (await response.json())["text"])
+            self.assertIn("no-store", response.headers["Cache-Control"])
+        self.assertEqual((await read("not.html", b"<b>hi</b>")).status, 415)
+        self.assertEqual((await read("bad.pdf", b"bad")).status, 422)
+        self.assertEqual((await read("bad.docx", zipped("word/document.xml",
+                         '<!DOCTYPE x [<!ENTITY x "bad">]><doc><p><t>&x;</t></p></doc>'))).status, 422)
+        self.assertEqual((await self.site.get("/api/media/dog/read")).status, 415)
+
     async def test_generic_upload_and_download(self):
         from urllib.parse import unquote
         created = await self.site.post("/api/file-folders", json={"name": "资料"}, headers=WRITE)

@@ -11,6 +11,7 @@ from urllib.parse import quote
 
 from aiohttp import web
 
+from . import reader
 from .admin import AdminAccess
 from .library import Library
 from .media import MOVIES, PHOTOS, InvalidMedia, movie_cover, photo_cover
@@ -19,6 +20,7 @@ from .storage import Storage, Upload
 ADMIN = web.AppKey("admin", AdminAccess)
 LIB = web.AppKey("library", Library)
 STORAGE = web.AppKey("storage", Storage)
+READERS = web.AppKey("readers", asyncio.Semaphore)
 SLOTS = web.AppKey("slots", asyncio.Semaphore)
 MAX_SIZE = web.AppKey("max_size", int)
 routes = web.RouteTableDef()
@@ -62,9 +64,17 @@ async def fields(request):
     return data if isinstance(data, dict) else {}
 
 
+def catalog_for(lib):
+    catalog = lib.items()
+    for row in catalog["items"]:
+        if row["is_file"]:
+            row["readable"] = reader.extension(row) in reader.FORMATS
+    return catalog
+
+
 @routes.get("/api/media")
 async def index(request):
-    return web.json_response({**request.app[LIB].items(), "maxSize": request.app[MAX_SIZE],
+    return web.json_response({**catalog_for(request.app[LIB]), "maxSize": request.app[MAX_SIZE],
                               "admin": request.app[ADMIN].authorized(request)},
                              headers={"Cache-Control": "no-store"})
 
@@ -92,7 +102,7 @@ async def overview(request):
         return error("请先登录管理后台", 403)
     lib = request.app[LIB]
     disks = await asyncio.to_thread(request.app[STORAGE].overview)
-    return web.json_response({**lib.items(), **disks, "maxSize": request.app[MAX_SIZE],
+    return web.json_response({**catalog_for(lib), **disks, "maxSize": request.app[MAX_SIZE],
                               "expiresIn": request.app[ADMIN].remaining(request)},
                              headers={"Cache-Control": "no-store"})
 
@@ -366,6 +376,28 @@ async def delete(request):
     return web.Response(status=204)
 
 
+@routes.get("/api/media/{key}/read")
+async def read_document(request):
+    row = item(request)
+    ext = reader.extension(row)
+    if ext not in reader.FORMATS:
+        return error("此格式暂不支持在线阅读", 415)
+    page = request.query.get("page")
+    if page is not None and (ext != ".pdf" or not page.isascii() or not page.isdigit()
+                             or len(page) > 6 or int(page) < 1):
+        return error("页码无效")
+    limit = 2 if ext in reader.TEXT else 128 if ext == ".pdf" else 32
+    if row["size"] > limit * reader.MIB:
+        return error(f"此格式仅支持在线阅读 {limit} MiB 以内的文件", 413)
+    original, _ = request.app[LIB].paths(row)
+    async with request.app[READERS]:
+        data = await asyncio.to_thread(reader.preview, original, ext, page or 0)
+    if not data:
+        return error("无法解析文档，可能已加密、损坏或内容过大", 422)
+    return web.Response(body=data, content_type="image/jpeg" if page else "application/json",
+                        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
 @routes.get("/api/media/{key}/{resource:cover|file}")
 async def serve(request):
     row = item(request)
@@ -393,6 +425,7 @@ def create_app(root=None, backup=None):
     app[STORAGE] = Storage.configured(root, backup)
     app[LIB] = Library(app[STORAGE].primary)
     app[ADMIN] = AdminAccess(app[LIB].db)
+    app[READERS] = asyncio.Semaphore(2)
     app[SLOTS] = asyncio.Semaphore(2)
     app[MAX_SIZE] = int(os.getenv("HOME_MAX_MB", "20480")) * 1024 * 1024
     app.add_routes(routes)

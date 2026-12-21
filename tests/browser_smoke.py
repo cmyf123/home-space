@@ -1,4 +1,5 @@
 """Optional end-to-end check using an isolated library and a local Chromium."""
+import io
 import os
 import secrets
 import shutil
@@ -9,6 +10,7 @@ import time
 from pathlib import Path
 from urllib.request import urlopen
 
+from PIL import Image
 from playwright.sync_api import sync_playwright, expect
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -236,9 +238,13 @@ def exercise_files(page):
     page.click("#upload")
     expect(page.locator("#uploadAlbum option:checked")).to_have_text("家庭资料")
     expect(page.locator("#files")).to_have_attribute("accept", "")
+    pdf = io.BytesIO()
+    Image.new("RGB", (80, 100), "white").save(pdf, "PDF", save_all=True,
+                                              append_images=[Image.new("RGB", (80, 100), "green")])
     files = [{"name": name, "mimeType": "application/octet-stream", "buffer": body}
-             for name, body in [("工作计划.pdf", b"demo"), ("例子.html", b"<script>alert(1)</script>"),
-                                ("README", b"hello"), ("资料.zip", b"archive"), ("empty.xlsx", b"")]]
+             for name, body in [("工作计划.pdf", pdf.getvalue()), ("例子.html", b"<script>alert(1)</script>"),
+                                ("README", b"hello"), ("资料.zip", b"archive"), ("empty.xlsx", b""),
+                                ("家书.txt", "你好 <script>alert(1)</script>".encode())]]
     page.set_input_files("#files", files)
     expect(page.get_by_text("上传成功")).to_have_count(len(files))
     page.click("#done")
@@ -247,6 +253,30 @@ def exercise_files(page):
         page.set_viewport_size({"width": width, "height": 812})
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
         assert page.evaluate("Array.from(document.querySelectorAll('nav button')).every(b=>b.scrollHeight<=b.clientHeight)")
+    page.set_viewport_size({"width": 320, "height": 700})
+    page.fill("#search", "家书")
+    page.click(".file-card .open")
+    expect(page.locator("#reader pre")).to_have_text("你好 <script>alert(1)</script>")
+    page.click('#reader [aria-label="放大"]')
+    expect(page.locator("#reader pre")).to_have_css("font-size", "20px")
+    page.keyboard.press("Escape")
+    page.fill("#search", "工作计划")
+    page.click(".file-card .open")
+    expect(page.locator("#reader img")).to_be_visible()
+    page.click('#reader [aria-label="下一页"]')
+    expect(page.locator("#reader img")).to_be_visible()
+    expect(page.locator(".reader-pages span")).to_have_text("2 / 2")
+    page.click('#reader [aria-label="放大"]')
+    assert page.locator("#reader").evaluate("d => d.scrollWidth <= d.clientWidth")
+    with page.expect_download() as original:
+        page.click("#reader a")
+    assert original.value.path().read_bytes() == pdf.getvalue()
+    page.click('#reader [aria-label="关闭阅读"]')
+    page.fill("#search", "empty.xlsx")
+    page.click(".file-card .open")
+    expect(page.locator("#reader")).to_contain_text("请下载原件")
+    page.keyboard.press("Escape")
+    page.set_viewport_size({"width": 1360, "height": 812})
     page.fill("#search", "例子")
     with page.expect_download() as result:
         page.click(".file-card .open")
@@ -264,6 +294,9 @@ def exercise_files(page):
     page.goto(URL + "/admin")
     page.select_option("#type", "file")
     expect(page.locator("#count")).to_have_text(str(len(files)))
+    page.locator(".media-name").filter(has_text="家书").click()
+    expect(page.locator("#reader pre")).to_contain_text("你好")
+    page.keyboard.press("Escape")
 
 
 def exercise(page, password):

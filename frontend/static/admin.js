@@ -1,3 +1,4 @@
+import {readDocument} from './reader.js';
 import {icon} from './icons.js';
 import {prepareDelete, api, date, bytes} from './common.js';
 import {isVideo, matches, episodeLabel} from './library.js';
@@ -20,6 +21,7 @@ function notice(text) {
 
 function lock() {
   clearTimeout(expiry);
+  document.querySelector('#reader')?.close();
   $('preview').close();
   $('edit').close();
   $('dashboard').hidden = $('logout').hidden = true;
@@ -147,7 +149,11 @@ function row(item) {
   node.querySelector('strong').textContent = title(item);
   node.querySelector('small').textContent = item.sample ? '示例文件' : item.filename || item.ext;
   node.querySelector('.media-name').title = title(item);
-  node.querySelector('.media-name').onclick = () => item.is_file ? link.click() : preview(item);
+  node.querySelector('.media-name').onclick = () => {
+    if (item.readable) readDocument(item);
+    else if (item.is_file) link.click();
+    else preview(item);
+  };
   const link = node.querySelector('a');
   link.href = endpoint(item) + '/file';
   link.download = item.title + item.ext;

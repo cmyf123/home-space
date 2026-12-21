@@ -1,6 +1,6 @@
 FROM python:3.12-slim
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg antiword \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --create-home homeapp \
     && install -d -o homeapp /data /backup

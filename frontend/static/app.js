@@ -1,3 +1,4 @@
+import {readDocument} from './reader.js';
 import {prepareDelete, date, bytes, api} from './common.js';
 import {showUploader} from './upload.js';
 import {icon} from './icons.js';
@@ -66,14 +67,21 @@ function card(item) {
     node.querySelector('.document b').textContent = ext;
     node.dataset.tone = /^(PDF|PPTX?)$/.test(ext) ? 'coral' : /^(XLSX?|CSV|ODS)$/.test(ext) ? 'sage'
       : /^(ZIP|RAR|TAR|GZ|7Z)$/.test(ext) ? 'gold' : 'blue';
-    const link = document.createElement('a');
-    link.className = 'open';
-    link.title = '下载 ' + item.title;
-    download(link, item);
-    link.append(...node.querySelector('.open').childNodes);
-    node.querySelector('.open').replaceWith(link);
+    const open = node.querySelector('.open');
+    if (item.readable) {
+      open.title = '阅读 ' + item.title;
+      open.onclick = () => readDocument(item);
+      node.querySelector('.thumb').insertAdjacentHTML('beforeend', '<span class="read-label">阅读</span>');
+    } else {
+      const link = document.createElement('a');
+      link.className = 'open';
+      link.title = '下载 ' + item.title;
+      download(link, item);
+      link.append(...open.childNodes);
+      open.replaceWith(link);
+      node.querySelector('.thumb').insertAdjacentHTML('beforeend', icon('download'));
+    }
     node.querySelector('.date').textContent = bytes(item.size) + ' · ' + date(item);
-    node.querySelector('.thumb').insertAdjacentHTML('beforeend', icon('download'));
   }
   if (item.seasons) {
     node.classList.add('show-card');
