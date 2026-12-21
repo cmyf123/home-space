@@ -1,0 +1,10 @@
+<resources>
+    <style name="Home" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#C24F24</item>
+        <item name="android:windowBackground">#FCF8F1</item>
+        <item name="android:statusBarColor">#FCF8F1</item>
+        <item name="android:navigationBarColor">#FCF8F1</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>

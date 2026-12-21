@@ -380,6 +380,7 @@ $('profile').onclick = () => {
   const uploads = library.items.filter(item => !item.sample);
   $('usage').textContent = '已上传 ' + uploads.length + ' 个文件 · ' + bytes(uploads.reduce((sum,i) => sum+i.size, 0));
   $('samples').checked = library.showSamples;
+  $('androidApp').hidden = !/Android/i.test(navigator.userAgent) || navigator.userAgent.includes('HomeSpaceAndroid/');
   $('settings').showModal();
 };
 $('samples').onchange = async () => {

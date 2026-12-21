@@ -5,3 +5,6 @@ data/
 backup/
 .env
 .pytest_cache/
+android/build/
+*.jks
+*.keystore
