@@ -355,14 +355,14 @@ async def edit(request):
 
 @routes.delete("/api/media/{key}")
 async def delete(request):
-    if not request.app[ADMIN].authorized(request):
-        return error("仅管理员可删除文件", 403)
     mode = request.query.get("deleteBackup", "false")
     if mode not in ("true", "false"):
         return error("删除备份选项无效")
     storage = request.app[STORAGE]
     roots = [storage.primary]
     if mode == "true":
+        if not request.app[ADMIN].authorized(request):
+            return error("仅管理员可同时删除备份", 403)
         roots.append(storage.backup)
     row = item(request)
     if not row["sample"]:

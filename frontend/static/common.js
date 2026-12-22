@@ -23,16 +23,16 @@ export async function api(path, method = 'GET', body) {
   return data;
 }
 
-export function prepareDelete(removing, item, label, warning, confirm) {
+export function prepareDelete(removing, item, label, warning, confirm, canDeleteBackup) {
   const checkbox = document.getElementById('deleteBackup');
-  document.getElementById('backupChoice').hidden = !removing || !!item.sample;
+  document.getElementById('backupChoice').hidden = !removing || !!item.sample || !canDeleteBackup;
   checkbox.checked = false;
   checkbox.parentElement.lastChild.textContent = item.is_file ? '同时删除备份中的文件' : '同时删除备份中的原件和封面';
   if (!removing) return;
   checkbox.onchange = () => {
     const detail = item.sample ? '只移除示例记录。' : checkbox.checked
       ? '主存储和备份中的文件都将删除，无法撤销。'
-      : '将删除主存储中的文件，保留已有备份。';
+      : '删除后全家都将无法在媒体库中访问此文件，已有备份会保留。';
     warning.textContent = '确定从家庭媒体库删除「' + label + '」吗？' + detail;
     confirm.textContent = checkbox.checked ? '删除两份文件' : '确认删除';
   };

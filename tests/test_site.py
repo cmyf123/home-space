@@ -59,7 +59,7 @@ class SiteTests(unittest.IsolatedAsyncioTestCase):
         path = "/api/media/dog"
         self.assertEqual((await self.site.patch(path, json={"title": "new"}, headers=WRITE)).status, 403)
         self.assertEqual((await self.site.patch(path, json={"favorite": True}, headers=WRITE)).status, 200)
-        self.assertEqual((await self.site.delete(path, headers=WRITE)).status, 403)
+        self.assertEqual((await self.site.delete(path, headers=WRITE)).status, 204)
         self.assertEqual((await self.site.patch("/api/settings", json={"showSamples": False},
                                                 headers=WRITE)).status, 403)
         await self.login()
@@ -126,6 +126,28 @@ class SiteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.site.delete("/api/media/" + key, headers=WRITE)).status, 204)
         self.assertFalse((self.root / "tv" / (key + ".mp4")).exists())
         self.assertEqual((self.backup / "tv" / (key + ".mp4")).read_bytes(), original)
+
+    async def test_member_deletes_admin_uploads_but_keeps_backups(self):
+        await self.login()
+        uploads = [await self.upload("dog.jpg", (EXAMPLES / "dog.jpg").read_bytes()),
+                   await self.upload("sea.mp4", (EXAMPLES / "sea.mp4").read_bytes()),
+                   await self.upload("cake.mp4", (EXAMPLES / "cake.mp4").read_bytes(),
+                                     series="假日", season=1, episode=1),
+                   await self.site.post("/api/files", headers=WRITE, params={"name": "家书.txt"}, data=b"hello")]
+        await self.site.post("/api/admin/logout", headers=WRITE)
+        self.assertFalse((await self.catalog())["admin"])
+        for response in uploads:
+            self.assertEqual(response.status, 201)
+            key = (await response.json())["id"]
+            path = "/api/media/" + key
+            files = {p.relative_to(self.root): p.read_bytes() for p in self.root.rglob(key + ".*")}
+            self.assertTrue(files)
+            self.assertEqual((await self.site.delete(path + "?deleteBackup=true", headers=WRITE)).status, 403)
+            self.assertEqual((await self.site.delete(path, headers=WRITE)).status, 204)
+            self.assertEqual((await self.site.get(path + "/file")).status, 404)
+            for relative, content in files.items():
+                self.assertFalse((self.root / relative).exists())
+                self.assertEqual((self.backup / relative).read_bytes(), content)
 
     async def test_delete_both_copies_requires_admin_and_explicit_choice(self):
         album = await (await self.create_album("海边")).json()
@@ -582,6 +604,7 @@ class SiteTests(unittest.IsolatedAsyncioTestCase):
         })).status, 403)
         await self.start("test-password")
         auth = {"Authorization": "Basic " + b64encode(b"home:test-password").decode()}
+        self.assertEqual((await self.site.delete("/api/media/dog", headers=WRITE)).status, 401)
         for url in ("/", "/static/app.js", "/api/media", "/api/media/dog/file"):
             self.assertEqual((await self.site.get(url)).status, 401)
             self.assertEqual((await self.site.get(url, headers=auth)).status, 200)

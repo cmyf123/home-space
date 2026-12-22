@@ -209,7 +209,7 @@ function manage(item, removing) {
   $('apply').textContent = removing ? '确认删除' : '保存';
   $('apply').classList.toggle('red', removing);
   $('prompt').hidden = !removing;
-  prepareDelete(removing, active, title(item), $('prompt'), $('apply'));
+  prepareDelete(removing, active, title(item), $('prompt'), $('apply'), true);
   $('title').hidden = $('title').disabled = removing;
   $('title').maxLength = item.is_file ? 255 : 150;
   $('title').value = item.title;

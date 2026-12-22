@@ -119,9 +119,7 @@ function empty(text, label, action) {
 function render() {
   if (!library) return;
   const { items, albums, admin, allowUploads } = library;
-  $('viewerDelete').hidden = !admin;
-  $('deleteLogin').hidden = admin;
-  $('rename').hidden = $('remove').hidden = $('sampleSetting').hidden = !admin;
+  $('rename').hidden = $('sampleSetting').hidden = !admin;
   $('upload').hidden = $('addEpisodes').hidden = !(admin || allowUploads);
   $('adminLink').textContent = admin ? '管理后台 · 已登录' : '管理后台';
   $('uploadNotice').hidden = admin || allowUploads;
@@ -359,7 +357,7 @@ function manage(action) {
   $('moveTo').hidden = !moving;
   if (moving) fillAlbumSelect($('moveTo'), file ? library.fileFolders : folder ? library.favoriteFolders : library.albums, active[$('moveTo').name]);
   $('warning').hidden = !removing;
-  prepareDelete(removing, active, active.series ? [active.series, episodeLabel(active), active.title].join(' · ') : active.title, $('warning'), $('confirm'));
+  prepareDelete(removing, active, active.series ? [active.series, episodeLabel(active), active.title].join(' · ') : active.title, $('warning'), $('confirm'), library.admin);
   $('newName').maxLength = active.is_file ? 255 : 150;
   $('newName').value = active.title;
   $('manage').showModal();
