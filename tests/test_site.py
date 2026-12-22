@@ -597,6 +597,13 @@ class SiteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([p.name for p in self.root.rglob("*") if p.is_file()], ["library.db"])
         self.assertFalse([p for p in self.backup.rglob("*") if p.is_file()])
 
+    async def test_ui_revalidates_after_upgrade(self):
+        for url in ("/", "/static/app.js", "/static/common.js", "/static/style.css"):
+            response = await self.site.get(url)
+            self.assertEqual(response.status, 200)
+            self.assertIn("no-cache", response.headers["Cache-Control"])
+            await response.read()
+
     async def test_access(self):
         self.assertEqual((await self.site.delete("/api/media/cake")).status, 403)
         self.assertEqual((await self.site.delete("/api/media/cake", headers={

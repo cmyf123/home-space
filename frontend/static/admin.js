@@ -1,6 +1,6 @@
 import {readDocument} from './reader.js';
 import {icon} from './icons.js';
-import {prepareDelete, api, date, bytes} from './common.js';
+import {prepareDelete, api, date, bytes} from './common.js?v=65e3a09';
 import {isVideo, matches, episodeLabel} from './library.js';
 
 const $ = id => document.getElementById(id);

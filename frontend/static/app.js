@@ -1,5 +1,5 @@
 import {readDocument} from './reader.js';
-import {prepareDelete, date, bytes, api} from './common.js';
+import {prepareDelete, date, bytes, api} from './common.js?v=65e3a09';
 import {showUploader} from './upload.js';
 import {icon} from './icons.js';
 import {isVideo, episodeOrder, episodeLabel, selectItems} from './library.js';

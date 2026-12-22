@@ -31,6 +31,10 @@ async def access(request, handler):
 
 
 async def security_headers(request, response):
+    # Revalidate the UI after deployments without changing media caching.
+    if request.path == "/" or (request.path.startswith("/static/") and
+                               request.path.endswith((".html", ".js", ".css"))):
+        response.headers["Cache-Control"] = "private, no-cache"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Content-Security-Policy"] = (

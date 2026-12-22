@@ -314,10 +314,32 @@ def exercise_files(page):
     expect(page.locator(".file-card")).to_have_count(0)
 
 
+def exercise_member_photo_delete(page):
+    photo = (ROOT / "backend" / "examples" / "dog.jpg").read_bytes()
+    uploaded = page.request.post(URL + "/api/media?name=IMG_6334.jpg", data=photo,
+                                 headers={"X-Home-Space": "1"})
+    assert uploaded.status == 201
+    path = URL + "/api/media/" + uploaded.json()["id"] + "/file"
+    page.goto(URL)
+    page.click('nav [data-tab="photo"]')
+    card = page.locator(".card").filter(has_text="IMG_6334")
+    card.locator(".more").click()
+    menu = page.locator("#menu")
+    expect(menu.locator('a[href="/admin"]')).to_have_count(0)
+    menu.get_by_role("button", name="删除", exact=True).click()
+    expect(page.locator("#warning")).to_contain_text("IMG_6334")
+    expect(page.locator("#backupChoice")).to_be_hidden()
+    page.click("#confirm")
+    expect(card).to_have_count(0)
+    assert page.request.get(path).status == 404
+    expect(page).to_have_url(URL + "/")
+
+
 def exercise(page, password):
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.set_default_timeout(6000)
+    exercise_member_photo_delete(page)
     page.goto(URL)
     cards = page.locator(".card")
     expect(cards).to_have_count(12)
